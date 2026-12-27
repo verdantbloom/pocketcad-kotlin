@@ -13,7 +13,7 @@ val sharedFixtures = System.getenv("POCKETCAD_FIXTURES")?.let(::File)
 tasks.test {
     dependsOn(":kernel-jni:buildHostKernel")
     inputs.dir(hostLib)
-    inputs.dir(sharedFixtures).optional()
+    for (name in listOf("cad", "cad-v2", "cad-v2-solve")) inputs.dir(sharedFixtures.resolveSibling(name)).optional()
     inputs.dir(rootProject.file("fixtures-local"))
     inputs.dir(rootProject.file("app/src/main/assets/samples"))
     systemProperty("java.library.path", hostLib.get().asFile.path)

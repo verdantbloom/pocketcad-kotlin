@@ -9,8 +9,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class HostConformanceTest {
-    private fun runAll(label: String, property: String) {
-        val folder = File(System.getProperty(property))
+    private val shared = File(System.getProperty("pocketcad.fixtures"))
+
+    private fun runAll(label: String, folder: File) {
         val fixtures = Conformance.load(folder)
         val kernel = ManifoldKernel()
         val failed = Evaluator(kernel).use { e -> fixtures.map { Conformance.run(it, e) } }.filter { it.problem != null }
@@ -21,9 +22,19 @@ class HostConformanceTest {
         assertEquals(0, kernel.liveSolids)
     }
 
-    @Test fun sharedFixtures() = runAll("Shared", "pocketcad.fixtures")
+    @Test fun sharedFixtures() = runAll("Shared v1", shared)
 
-    @Test fun localFixtures() = runAll("Local", "pocketcad.fixtures.local")
+    @Test fun sharedVersion2Fixtures() = runAll("Shared v2", shared.resolveSibling("cad-v2"))
+
+    @Test fun sharedSolverCases() {
+        val cases = SolverConformance.load(shared.resolveSibling("cad-v2-solve"))
+        assertTrue(cases.isNotEmpty())
+        val failed = cases.map { (name, text) -> SolverConformance.run(name, text) }.filter { it.problem != null }
+        println("Shared solver cases: ${cases.size - failed.size} of ${cases.size} passed")
+        assertEquals("", failed.joinToString("\n") { "${it.name}: ${it.problem}" })
+    }
+
+    @Test fun localFixtures() = runAll("Local", File(System.getProperty("pocketcad.fixtures.local")))
 
     @Test fun bundledSamplesAreSolid() {
         val samples = File(System.getProperty("pocketcad.samples")).listFiles().orEmpty()

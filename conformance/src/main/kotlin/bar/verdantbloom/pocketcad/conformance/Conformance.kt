@@ -62,10 +62,26 @@ object Conformance {
             corner.jsonArray.map { it.jsonPrimitive.double }
         }
         val tolerance = 1e-3 * sqrt(lo.indices.sumOf { (hi[it] - lo[it]) * (hi[it] - lo[it]) })
+        expected["area"]?.jsonPrimitive?.double?.let { area ->
+            val measured = area(mesh)
+            if (abs(measured - area) > 1e-3 * area) return "surface area $measured, expected $area"
+        }
         val got = mesh.bounds.min.list() + mesh.bounds.max.list()
         val want = lo + hi
         if (got.indices.any { abs(got[it] - want[it]) > tolerance }) return "bounding box $got, expected $want"
         return null
+    }
+
+    private fun area(mesh: Mesh): Double {
+        val p = mesh.positions
+        return mesh.triangles.asIterable().chunked(3).sumOf { (a, b, c) ->
+            val u = DoubleArray(3) { p[b * 3 + it] - p[a * 3 + it] }
+            val v = DoubleArray(3) { p[c * 3 + it] - p[a * 3 + it] }
+            val x = u[1] * v[2] - u[2] * v[1]
+            val y = u[2] * v[0] - u[0] * v[2]
+            val z = u[0] * v[1] - u[1] * v[0]
+            sqrt(x * x + y * y + z * z) / 2
+        }
     }
 
     private fun Vec3.list() = listOf(x, y, z)
