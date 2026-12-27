@@ -17,6 +17,12 @@ import kotlinx.serialization.json.jsonPrimitive
 sealed interface Spot {
     data class On(val point: String) : Spot
     data class At(val x: Double, val y: Double) : Spot
+
+    /** The coordinates, or null when the point is gone. */
+    fun on(sketch: Sketch): Vec2? = when (this) {
+        is On -> sketch.entities.firstNotNullOfOrNull { (it as? PointEntity)?.takeIf { p -> p.id == point }?.at }
+        is At -> Vec2(x, y)
+    }
 }
 
 /**
@@ -32,10 +38,11 @@ object SketchEdits {
     }
 
     /** A line between two points. [level] keeps it horizontal or vertical. Returns the point it ends at. */
-    fun addLine(d: Document, sketch: String, from: String, to: Spot, level: ConstraintType?, construction: Boolean): Drawn = Draft(d, sketch).run {
+    fun addLine(d: Document, sketch: String, from: Spot, to: Spot, level: ConstraintType?, construction: Boolean): Drawn = Draft(d, sketch).run {
+        val start = point(from)
         val end = point(to)
-        if (end == from) refuse("A line needs two different points")
-        val line = line(from, end, construction)
+        if (end == start) refuse("A line needs two different points")
+        val line = line(start, end, construction)
         if (level != null) constraint(level, listOf(line))
         // Between two old points a level line may ask for a move.
         if (level != null) solve()
@@ -43,31 +50,39 @@ object SketchEdits {
     }
 
     /** Four lines from corner [from] to the opposite corner, kept horizontal and vertical. */
-    fun addRectangle(d: Document, sketch: String, from: String, to: Spot, construction: Boolean): Drawn = Draft(d, sketch).run {
+    fun addRectangle(d: Document, sketch: String, from: Spot, to: Spot, construction: Boolean): Drawn = Draft(d, sketch).run {
+        val start = point(from)
         val end = point(to)
-        val a = at(from)
+        val a = at(start)
         val c = at(end)
         if (abs(a.x - c.x) <= SAME_PLACE || abs(a.y - c.y) <= SAME_PLACE) refuse("A rectangle needs a width and a height")
         val b = point(Spot.At(c.x, a.y))
         val e = point(Spot.At(a.x, c.y))
         for ((type, p, q) in listOf(
-            Triple(ConstraintType.HORIZONTAL, from, b), Triple(ConstraintType.VERTICAL, b, end),
-            Triple(ConstraintType.HORIZONTAL, end, e), Triple(ConstraintType.VERTICAL, e, from),
+            Triple(ConstraintType.HORIZONTAL, start, b), Triple(ConstraintType.VERTICAL, b, end),
+            Triple(ConstraintType.HORIZONTAL, end, e), Triple(ConstraintType.VERTICAL, e, start),
         )) constraint(type, listOf(line(p, q, construction)))
         Drawn(build(), end)
     }
 
-    fun addCircle(d: Document, sketch: String, center: String, r: Double, construction: Boolean): Drawn = Draft(d, sketch).run {
+    /** A circle through a place. When that is a point that was there, it stays on the circle. */
+    fun addCircle(d: Document, sketch: String, center: Spot, through: Spot, construction: Boolean): Drawn = Draft(d, sketch).run {
+        val c = point(center)
+        val r = tidy(at(c).distanceTo(through.on(now) ?: refuse("This point is gone")))
         if (!(r > SAME_PLACE)) refuse("A circle needs a radius greater than 0")
-        val id = add("c", "circle", construction, "center" to JsonPrimitive(center), "r" to number(r), "segments" to JsonPrimitive(ROUND))
+        val id = add("c", "circle", construction, "center" to JsonPrimitive(c), "r" to number(r), "segments" to JsonPrimitive(ROUND))
+        if (through is Spot.On) constraint(ConstraintType.POINT_ON, listOf(through.point, id))
+        solve()
         Drawn(build(), id)
     }
 
     /**
-     * An arc around [center] from [start] towards [to], the short way round. The end is put at the right distance from
+     * An arc around [middle] from [from] towards [to], the short way round. The end is put at the right distance from
      * the centre; when it should be on a point that is elsewhere, both are held together and the sketch is solved.
      */
-    fun addArc(d: Document, sketch: String, center: String, start: String, to: Spot, construction: Boolean): Drawn = Draft(d, sketch).run {
+    fun addArc(d: Document, sketch: String, middle: Spot, from: Spot, to: Spot, construction: Boolean): Drawn = Draft(d, sketch).run {
+        val center = point(middle)
+        val start = point(from)
         val c = at(center)
         val s = at(start)
         val target = if (to is Spot.On) at(to.point) else (to as Spot.At).let { Vec2(it.x, it.y) }
@@ -121,10 +136,18 @@ object SketchEdits {
         if (now.constraints.any { it.type == ConstraintType.FIX && it.driving && it.refs[0] == point }) {
             edit(point) { it.with("x", number(to.x)).with("y", number(to.y)) }
             solve()
+        } else if (now.unmovedBy(point, to)) {
+            edit(point) { it.with("x", number(to.x)).with("y", number(to.y)) }
         } else {
             solve(listOf(Pull(point, 'x', to.x), Pull(point, 'y', to.y)))
         }
         build()
+    }
+
+    /** Can the point go there without anything else having to move? */
+    private fun Sketch.unmovedBy(point: String, to: Vec2): Boolean {
+        val moved = copy(entities = entities.map { if (it.id == point) (it as PointEntity).copy(x = to.x, y = to.y) else it })
+        return (SketchSolver.solve(moved) as? Solution.Solved)?.sketch === moved
     }
 
     fun setCircleRadius(d: Document, sketch: String, circle: String, r: Double): Document = Draft(d, sketch).run {

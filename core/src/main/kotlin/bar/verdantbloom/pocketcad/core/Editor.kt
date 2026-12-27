@@ -44,6 +44,12 @@ class Editor(document: Document, private val maxSteps: Int = 200) {
         group = null
     }
 
+    /** Takes back what was changed with this [group], as if it never happened. */
+    fun revert(group: Any) {
+        if (group == this.group) document = before.removeLast()
+        endGroup()
+    }
+
     fun undo() = step(before, after)
 
     fun redo() = step(after, before)
@@ -87,22 +93,35 @@ class Session(val document: Document, val file: String?, val changed: Boolean, v
     }
 }
 
-/** What someone was doing in a sketch: which one, with which tool, and the points placed for a curve that is not finished. */
-data class OpenSketch(val id: String, val tool: String, val construction: Boolean, val placed: List<String>) {
+/** What someone was doing in a sketch: which one, with which tool, and the places chosen for a curve that is not finished. */
+data class OpenSketch(val id: String, val tool: String, val construction: Boolean, val placed: List<Spot>) {
     internal fun write() = JsonObject(
         mapOf(
             "id" to JsonPrimitive(id), "tool" to JsonPrimitive(tool), "construction" to JsonPrimitive(construction),
-            "placed" to JsonArray(placed.map(::JsonPrimitive)),
+            "placed" to JsonArray(
+                placed.map {
+                    when (it) {
+                        is Spot.On -> JsonPrimitive(it.point)
+                        is Spot.At -> JsonArray(listOf(JsonPrimitive(it.x), JsonPrimitive(it.y)))
+                    }
+                },
+            ),
         ),
     )
 
     internal companion object {
+        private fun spot(e: JsonElement): Spot? {
+            Values.string(e)?.let { return Spot.On(it) }
+            val (x, y) = (e as? JsonArray)?.takeIf { it.size == 2 }?.map { Values.number(it)?.takeIf(Double::isFinite) ?: return null } ?: return null
+            return Spot.At(x, y)
+        }
+
         /** Only a convenience, so anything unexpected is no error. */
         fun read(e: JsonElement?): OpenSketch? {
             val o = e as? JsonObject ?: return null
             return OpenSketch(
                 Values.string(o["id"]) ?: return null, Values.string(o["tool"]).orEmpty(), Values.flag(o["construction"]) ?: false,
-                (o["placed"] as? JsonArray).orEmpty().mapNotNull(Values::string),
+                (o["placed"] as? JsonArray).orEmpty().mapNotNull(::spot),
             )
         }
     }

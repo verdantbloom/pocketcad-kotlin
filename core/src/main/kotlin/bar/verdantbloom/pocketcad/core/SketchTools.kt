@@ -128,12 +128,12 @@ object Picking {
     }
 
     /** Points first, then level with [from], then the nearest corner of the grid. */
-    fun snap(sketch: Sketch, at: Vec2, reach: Double, step: Double, from: String?, levels: Boolean): Snap {
-        val points = sketch.entities.filterIsInstance<PointEntity>().filter { it.id != from }
+    fun snap(sketch: Sketch, at: Vec2, reach: Double, step: Double, from: Spot?, levels: Boolean): Snap {
+        val points = sketch.entities.filterIsInstance<PointEntity>().filter { Spot.On(it.id) != from }
         points.minByOrNull { it.at.distanceTo(at) }?.takeIf { it.at.distanceTo(at) <= reach }?.let { return Snap(Spot.On(it.id), it.at, null) }
         var x = round(at.x, step)
         var y = round(at.y, step)
-        val start = sketch.entities.firstNotNullOfOrNull { (it as? PointEntity)?.takeIf { p -> p.id == from }?.at }
+        val start = from?.on(sketch)
         var level: ConstraintType? = null
         if (levels && start != null) {
             if (abs(at.y - start.y) <= reach / 2 && abs(at.x - start.x) > reach) {

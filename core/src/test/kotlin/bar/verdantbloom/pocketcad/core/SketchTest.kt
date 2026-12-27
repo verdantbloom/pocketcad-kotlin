@@ -26,13 +26,13 @@ class SketchTest {
     }
 
     /** From the origin to about (40, 30): points origin, p1 (40,30), p2 (40,0), p3 (0,30); lines l1..l4. */
-    private fun rectangle() = SketchEdits.addRectangle(new(), "sketch1", "origin", Spot.At(40.0, 30.0), false).document
+    private fun rectangle() = SketchEdits.addRectangle(new(), "sketch1", Spot.On("origin"), Spot.At(40.0, 30.0), false).document
 
     private fun plate(): Document {
         var d = rectangle().value(ConstraintType.DISTANCE, 50.0, "origin", "p2")
         d = d.value(ConstraintType.DISTANCE, 20.0, "origin", "p3")
-        val c = SketchEdits.addPoint(d, "sketch1", Spot.At(12.0, 9.0))
-        d = SketchEdits.addCircle(c.document, "sketch1", c.id, 5.0, false).document
+        val c = SketchEdits.addCircle(d, "sketch1", Spot.At(12.0, 9.0), Spot.At(12.0, 14.0), false)
+        d = c.document
         return d
     }
 
@@ -196,9 +196,9 @@ class SketchTest {
 
     @Test fun drawing() {
         var d = new()
-        val line = SketchEdits.addLine(d, "sketch1", "origin", Spot.At(30.0, 0.0), ConstraintType.HORIZONTAL, false)
-        val next = SketchEdits.addLine(line.document, "sketch1", line.id, Spot.At(30.0, 20.0), ConstraintType.VERTICAL, true)
-        d = SketchEdits.addLine(next.document, "sketch1", next.id, Spot.On("origin"), null, false).document
+        val line = SketchEdits.addLine(d, "sketch1", Spot.On("origin"), Spot.At(30.0, 0.0), ConstraintType.HORIZONTAL, false)
+        val next = SketchEdits.addLine(line.document, "sketch1", Spot.On(line.id), Spot.At(30.0, 20.0), ConstraintType.VERTICAL, true)
+        d = SketchEdits.addLine(next.document, "sketch1", Spot.On(next.id), Spot.On("origin"), null, false).document
         assertEquals(listOf(false, true, false), d.sketch().entities.filterIsInstance<LineEntity>().map { it.construction })
         assertEquals(2, d.dof())
         d = SketchEdits.setConstruction(d, "sketch1", listOf("l2", "p1"), false)
@@ -206,18 +206,18 @@ class SketchTest {
         assertEquals(1, Profiles.regions(d.sketch()).size)
         val c = SketchEdits.addPoint(d, "sketch1", Spot.At(50.0, 50.0))
         val s = SketchEdits.addPoint(c.document, "sketch1", Spot.At(60.0, 50.0))
-        val arc = SketchEdits.addArc(s.document, "sketch1", c.id, s.id, Spot.At(50.0, 70.0), false)
+        val arc = SketchEdits.addArc(s.document, "sketch1", Spot.On(c.id), Spot.On(s.id), Spot.At(50.0, 70.0), false)
         val a = SketchIndex(arc.document.sketch())[arc.id] as ArcEntity
         assertEquals(s.id, a.start, "a quarter turn to the left")
         assertEquals(Vec2(50.0, 60.0), arc.document.at(a.end))
         assertEquals(8, a.segments)
-        val clockwise = SketchEdits.addArc(s.document, "sketch1", c.id, s.id, Spot.At(50.0, 30.0), false)
+        val clockwise = SketchEdits.addArc(s.document, "sketch1", Spot.On(c.id), Spot.On(s.id), Spot.At(50.0, 30.0), false)
         assertEquals(s.id, (SketchIndex(clockwise.document.sketch())[clockwise.id] as ArcEntity).end, "ends trade places, so it stays short")
-        val on = SketchEdits.addArc(s.document, "sketch1", c.id, s.id, Spot.On("p2"), false).document
+        val on = SketchEdits.addArc(s.document, "sketch1", Spot.On(c.id), Spot.On(s.id), Spot.On("p2"), false).document
         assertTrue(SketchSolver.freedom(on.sketch()).isSolved)
-        assertFailsWith<CadException> { SketchEdits.addCircle(d, "sketch1", "origin", 0.0, false) }
-        assertFailsWith<CadException> { SketchEdits.addLine(d, "sketch1", "origin", Spot.On("origin"), null, false) }
-        assertFailsWith<CadException> { SketchEdits.addRectangle(d, "sketch1", "origin", Spot.At(5.0, 0.0), false) }
+        assertFailsWith<CadException> { SketchEdits.addCircle(d, "sketch1", Spot.On("origin"), Spot.At(0.0, 0.0), false) }
+        assertFailsWith<CadException> { SketchEdits.addLine(d, "sketch1", Spot.On("origin"), Spot.On("origin"), null, false) }
+        assertFailsWith<CadException> { SketchEdits.addRectangle(d, "sketch1", Spot.On("origin"), Spot.At(5.0, 0.0), false) }
     }
 
     @Test fun deletingTakesWhatCannotStay() {
@@ -313,23 +313,23 @@ class SketchTest {
     }
 
     @Test fun aTangentKnowsWhereItsCurvesMeet() {
-        var d = SketchEdits.addLine(new(), "sketch1", "origin", Spot.At(30.0, 0.0), null, false).document
+        var d = SketchEdits.addLine(new(), "sketch1", Spot.On("origin"), Spot.At(30.0, 0.0), null, false).document
         d = SketchEdits.addPoint(d, "sketch1", Spot.At(30.0, 10.0)).document
-        d = SketchEdits.addArc(d, "sketch1", "p2", "p1", Spot.At(40.0, 12.0), false).document
+        d = SketchEdits.addArc(d, "sketch1", Spot.On("p2"), Spot.On("p1"), Spot.At(40.0, 12.0), false).document
         val t = Choices.of(d.sketch(), listOf("l1", "a1")).single()
         assertEquals(listOf("l1", "a1", "p1"), t.refs)
         val solved = SketchEdits.addConstraint(d, "sketch1", t.type, t.refs).document
         assertTrue(SketchSolver.freedom(solved.sketch()).isSolved)
         // Ends held together by a constraint count as well.
         d = SketchEdits.addPoint(solved, "sketch1", Spot.At(0.0, 40.0)).document
-        val end = SketchEdits.addLine(d, "sketch1", d.sketch().entities.last().id, Spot.At(28.0, 1.0), null, false)
+        val end = SketchEdits.addLine(d, "sketch1", Spot.On(d.sketch().entities.last().id), Spot.At(28.0, 1.0), null, false)
         d = end.document.with(ConstraintType.COINCIDENT, "p1", end.id)
         assertEquals(3, Choices.of(d.sketch(), listOf(d.sketch().entities.last { it is LineEntity }.id, "a1")).single().refs.size)
     }
 
     @Test fun snapping() {
         val s = rectangle().sketch()
-        fun snap(x: Double, y: Double, from: String? = "origin") = Picking.snap(s, Vec2(x, y), 2.0, 1.0, from, levels = true)
+        fun snap(x: Double, y: Double, from: Spot? = Spot.On("origin")) = Picking.snap(s, Vec2(x, y), 2.0, 1.0, from, levels = true)
         assertEquals(Spot.On("p1"), snap(39.0, 29.5).spot)
         assertEquals(Snap(Spot.At(17.0, 0.0), Vec2(17.0, 0.0), ConstraintType.HORIZONTAL), snap(17.2, 0.8))
         assertEquals(ConstraintType.VERTICAL, snap(0.6, 11.0).level)
@@ -362,9 +362,26 @@ class SketchTest {
     }
 
     @Test fun theOpenSketchIsKept() {
-        val open = OpenSketch("sketch1", "LINE", true, listOf("p1"))
+        val open = OpenSketch("sketch1", "LINE", true, listOf(Spot.On("p1"), Spot.At(1.5, -2.0)))
         assertEquals(open, Session.read(Session(new(), null, true, open).write()).sketch)
         assertNull(Session.read(Session(new(), null, true).write()).sketch)
+    }
+
+    @Test fun aCircleThroughAPointKeepsIt() {
+        val d = SketchEdits.addCircle(rectangle(), "sketch1", Spot.At(20.0, 15.0), Spot.On("p1"), false).document
+        assertEquals(25.0, (SketchIndex(d.sketch())["c1"] as CircleEntity).r)
+        val moved = SketchEdits.movePoint(d, "sketch1", "p1", Vec2(44.0, 30.0))
+        assertTrue(SketchSolver.freedom(moved.sketch()).isSolved)
+    }
+
+    @Test fun aRevertedGroupLeavesNoTrace() {
+        val editor = Editor(new())
+        val first = editor.document
+        editor.change("a") { Edits.setName(it, "1") }
+        editor.change("a") { Edits.setName(it, "12") }
+        editor.revert("a")
+        assertSame(first, editor.document)
+        assertTrue(!editor.canUndo)
     }
 
     /** Whatever is drawn, constrained, dragged and deleted: the document is valid, solved and can be undone. */
@@ -379,15 +396,17 @@ class SketchTest {
                 val s = editor.document.sketch()
                 fun v() = random.nextInt(-40, 40) / 2.0
                 fun point() = s.entities.filterIsInstance<PointEntity>().randomOrNull(random)?.id ?: "nothing"
-                val spot = if (random.nextBoolean()) Spot.At(v(), v()) else Spot.On(point())
+                fun spot() = if (random.nextBoolean() || s.entities.isEmpty()) Spot.At(v(), v()) else Spot.On(point())
+                val spot = spot()
+                val other = spot()
                 try {
                     editor.change { d ->
                         when (if (s.entities.isEmpty()) 0 else random.nextInt(11)) {
                             0 -> SketchEdits.addPoint(d, "sketch1", Spot.At(v(), v())).document
-                            1 -> SketchEdits.addLine(d, "sketch1", point(), spot, null, random.nextBoolean()).document
-                            2 -> SketchEdits.addRectangle(d, "sketch1", point(), spot, false).document
-                            3 -> SketchEdits.addCircle(d, "sketch1", point(), abs(v()), false).document
-                            4 -> SketchEdits.addArc(d, "sketch1", point(), point(), spot, false).document
+                            1 -> SketchEdits.addLine(d, "sketch1", other, spot, null, random.nextBoolean()).document
+                            2 -> SketchEdits.addRectangle(d, "sketch1", other, spot, false).document
+                            3 -> SketchEdits.addCircle(d, "sketch1", other, spot, false).document
+                            4 -> SketchEdits.addArc(d, "sketch1", other, Spot.At(v(), v()), spot, false).document
                             5 -> SketchEdits.movePoint(d, "sketch1", point(), Vec2(v(), v()))
                             6 -> SketchEdits.delete(d, "sketch1", listOf(s.entities.random(random).id))
                             else -> {
