@@ -33,6 +33,9 @@ class ModelView(context: Context, private val onCamera: (OrbitCamera) -> Unit) :
     /** Fits the solid once the view has a size, used when a new document is shown. */
     private var fitWanted = false
 
+    /** Width and height for which the camera was last right. Hand it to the next view, which can have another shape. */
+    var seenSize = 0 to 0
+
     var scene: Scene
         get() = renderer.scene
         set(value) {
@@ -61,7 +64,8 @@ class ModelView(context: Context, private val onCamera: (OrbitCamera) -> Unit) :
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (fitWanted) post(::fit)
+        if (fitWanted) post(::fit) else move(scene.camera.resized(seenSize.first, seenSize.second, w, h))
+        seenSize = w to h
     }
 
     @SuppressLint("ClickableViewAccessibility")

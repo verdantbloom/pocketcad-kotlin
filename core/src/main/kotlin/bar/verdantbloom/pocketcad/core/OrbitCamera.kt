@@ -47,6 +47,13 @@ data class OrbitCamera(
         return copy(target = bounds.center, halfHeight = max(1e-3, bounds.diagonal / 2 * 1.1 / shorter))
     }
 
+    /** Keeps what was visible in sight when the view changes its shape, such as when the keyboard opens. */
+    fun resized(oldWidth: Int, oldHeight: Int, newWidth: Int, newHeight: Int): OrbitCamera {
+        if (minOf(oldWidth, oldHeight, newWidth, newHeight) <= 0) return this
+        fun shorter(w: Int, h: Int) = min(1.0, w.toDouble() / h)
+        return copy(halfHeight = (halfHeight * shorter(oldWidth, oldHeight) / shorter(newWidth, newHeight)).coerceIn(1e-3, 1e7))
+    }
+
     /**
      * Column-major clip matrix for points given relative to [origin]. [depth] is how far in front of
      * and behind the target things are still drawn.

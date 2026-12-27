@@ -57,4 +57,14 @@ class OrbitCameraTest {
             assertTrue(px in 0.0..w.toDouble() && py in 0.0..h.toDouble())
         }
     }
+
+    @Test fun aFittedSolidStaysFittedWhenTheViewChangesShape() {
+        val bounds = Bounds(Vec3(-20.0, -15.0, 0.0), Vec3(20.0, 15.0, 10.0))
+        val sizes = listOf(1080 to 700, 1080 to 1500, 1500 to 900, 900 to 900)
+        for ((w, h) in sizes) for ((w2, h2) in sizes) {
+            val fitted = OrbitCamera().fit(bounds, w, h)
+            assertEquals(fitted.fit(bounds, w2, h2).halfHeight, fitted.resized(w, h, w2, h2).halfHeight, 1e-9)
+        }
+        assertEquals(OrbitCamera(), OrbitCamera().resized(0, 0, 100, 100))
+    }
 }
