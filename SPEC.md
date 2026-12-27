@@ -569,7 +569,7 @@ it at the existing `~/.gradle` avoids that download but puts dependency caches o
 - `compileSdk` is 37.2, not 37.0: the Compose BOM 2026.12.00 refuses to compile against less than 37.1.
   `targetSdk` stays 37.
 - Gradle must run on a full JDK (17 or newer; built with 21).
-- Application id used until the owner decides: `bar.verdantbloom.pocketcad`.
+- Application id: `bar.verdantbloom.cad`, chosen by the owner. Code packages stay `bar.verdantbloom.pocketcad`.
 
 Differences from sections 3 and 5:
 

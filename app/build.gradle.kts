@@ -10,7 +10,7 @@ android {
     }
     ndkVersion = "30.0.16248370"
     defaultConfig {
-        applicationId = "bar.verdantbloom.pocketcad"
+        applicationId = "bar.verdantbloom.cad"
         minSdk = 29
         targetSdk = 37
         versionCode = 1
