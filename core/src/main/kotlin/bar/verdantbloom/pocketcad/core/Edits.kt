@@ -13,7 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 enum class FeatureType(val word: String) {
     BOX("box"), CYLINDER("cylinder"), SPHERE("sphere"), EXTRUDE("extrude"), TRANSFORM("transform"),
     UNION("union"), SUBTRACT("subtract"), INTERSECT("intersect"),
-    SKETCH("sketch"), PAD("pad"),
+    SKETCH("sketch"), PAD("pad"), ROUND("round"), BEVEL("bevel"),
 }
 
 val Feature.type: FeatureType
@@ -30,6 +30,7 @@ val Feature.type: FeatureType
         }
         is Sketch -> FeatureType.SKETCH
         is Pad -> FeatureType.PAD
+        is Rim -> if (shape is RoundShape) FeatureType.ROUND else FeatureType.BEVEL
     }
 
 /**
@@ -60,6 +61,14 @@ object Edits {
      */
     fun add(d: Document, type: FeatureType, on: String? = null): Added {
         if (type == FeatureType.SKETCH) return create(d, Plane.XY, 0.0)
+        if (type == FeatureType.ROUND || type == FeatureType.BEVEL) {
+            val prism = listOfNotNull(d.feature(on.orEmpty()), d.feature(d.root)).plus(d.features.asReversed()).firstOrNull { it.takesRims }
+                ?: refuse(on ?: d.root, "Only the edges of a box, cylinder, extrusion or pad can be rounded or bevelled, and there is none")
+            val taken = Rims.chain(d, prism).second.map { it.at }
+            val at = listOf(Place.TOP, Place.BOTTOM).firstOrNull { new -> new !in taken && taken.all(new::goesWith) }
+                ?: refuse(prism.id, "Both ends of \"${prism.id}\" are rounded or bevelled already")
+            return addRim(d, prism.id, at, if (type == FeatureType.ROUND) RoundShape(1.0, ROUND_STEPS) else BevelShape(1.0, 1.0))
+        }
         val id = freeId(d, type.word)
         val fields = when (type) {
             FeatureType.BOX -> BOX_SIZE
@@ -112,6 +121,43 @@ object Edits {
         return Added(build(d, json(d) + padOf("$pocket-cut", sketch, h, h2) + cut, root = pocket), pocket)
     }
 
+    /**
+     * Rounds or bevels the outline of [on], which is a prism or the last round or bevel on one. Everything that used [on]
+     * uses the new solid instead, so the edge of a pocket or boss is treated before it is cut out or joined.
+     */
+    fun addRim(d: Document, on: String, at: Place, shape: RimShape, loops: List<String>? = null, sides: List<String>? = null): Added {
+        if (!need(d, on).takesRims) refuse(on, "\"$on\" has no edges that can be rounded or bevelled. Only a box, cylinder, extrusion or pad has")
+        val type = if (shape is RoundShape) FeatureType.ROUND else FeatureType.BEVEL
+        val id = freeId(d, type.word)
+        val fields = arrayListOf<Pair<String, JsonElement>>("input" to JsonPrimitive(on), "at" to JsonPrimitive(at.word))
+        when (shape) {
+            is RoundShape -> fields += listOf("r" to number(shape.r), "segments" to JsonPrimitive(shape.segments))
+            is BevelShape -> {
+                fields += "d" to number(shape.d)
+                if (shape.d2 != shape.d) fields += "d2" to number(shape.d2)
+            }
+        }
+        if (loops != null) fields += "loops" to strings(*loops.toTypedArray())
+        if (sides != null) fields += "sides" to strings(*sides.toTypedArray())
+        val features = ArrayList<JsonObject>()
+        for ((o, f) in json(d).zip(d.features)) {
+            features += if (on in f.inputs) withInputs(o, f.inputs.map { if (it == on) id else it }) else o
+            if (f.id == on) features += feature(id, type, *fields.toTypedArray())
+        }
+        return Added(build(d, features, root = if (d.root == on) id else d.root), id)
+    }
+
+    /** Chooses other edges for a round or bevel. Without [loops] and [sides] it takes all of them. */
+    fun setRimEdges(d: Document, id: String, loops: List<String>?, sides: List<String>?): Document {
+        val f = need(d, id) as Rim
+        if (f.loops == loops && f.sides == sides) return d
+        if (loops?.isEmpty() == true || sides?.isEmpty() == true) refuse(id, "Choose at least one edge, or delete \"$id\"")
+        return change(d, id) { o ->
+            val bare = JsonObject(o - "loops" - "sides")
+            if (loops != null) bare.with("loops", strings(*loops.toTypedArray())) else if (sides != null) bare.with("sides", strings(*sides.toTypedArray())) else bare
+        }
+    }
+
     private fun padOf(id: String, sketch: String, h: Double, h2: Double) =
         if (h2 == 0.0) feature(id, FeatureType.PAD, "sketch" to JsonPrimitive(sketch), "h" to number(h))
         else feature(id, FeatureType.PAD, "sketch" to JsonPrimitive(sketch), "h" to number(h), "h2" to number(h2))
@@ -154,6 +200,7 @@ object Edits {
     fun inputChoices(d: Document, id: String): List<String> {
         val dependent = hashSetOf(id)
         for (f in d.features) if (f.inputs.any(dependent::contains)) dependent += f.id
+        if (d.feature(id) is Rim) return d.features.filter { it.takesRims && it.id !in dependent }.map { it.id }
         val solids = d.feature(id) !is Pad
         return d.features.filter { it.isSolid == solids && it.id !in dependent }.map { it.id }
     }
@@ -167,6 +214,7 @@ object Edits {
         if (f.inputs.getOrNull(slot) == input) return d
         if (slot >= f.inputs.size && f !is Combine) refuse(id, "\"$id\" cannot take another input")
         if (need(d, input).isSolid == f is Pad) refuse(id, "\"$id\" needs a ${if (f is Pad) "sketch" else "solid"}, and \"$input\" is none")
+        if (f is Rim && !d.feature(input)!!.takesRims) refuse(id, "\"$input\" has no edges that can be rounded or bevelled. Only a box, cylinder, extrusion or pad has")
         if (input !in inputChoices(d, id)) refuse(id, "\"$input\" is built from \"$id\", so \"$id\" cannot use it")
         val inputs = f.inputs.toMutableList()
         val other = inputs.indexOf(input)
@@ -219,9 +267,21 @@ object Edits {
         return build(d, json(d).toMutableList().also { it.add(to, it.removeAt(from)) })
     }
 
-    /** Deleting the result makes its first input the result, or else the last feature that is left. */
+    /**
+     * Deleting the result makes its first input the result, or else the last feature that is left. Without a round or
+     * bevel, what used it goes on with the solid it was made from.
+     */
     fun delete(d: Document, id: String): Document {
         val f = need(d, id)
+        if (f is Rim) {
+            d.features.find { id in it.inputs && f.input in it.inputs }?.let {
+                refuse(id, "\"$id\" cannot be deleted, because \"${it.id}\" uses it and \"${f.input}\" as well")
+            }
+            val left = json(d).zip(d.features).filter { it.second !== f }.map { (o, user) ->
+                if (id in user.inputs) withInputs(o, user.inputs.map { if (it == id) f.input else it }) else o
+            }
+            return build(d, left, root = if (d.root == id) f.input else d.root)
+        }
         val users = d.usersOf(id)
         if (users.isNotEmpty()) refuse(id, "\"$id\" cannot be deleted, because it is used by ${users.joinToString(" and ") { "\"$it\"" }}")
         val solids = d.features.filter { it.isSolid && it.id != id }.map { it.id }
@@ -256,12 +316,12 @@ object Edits {
         build(d, json(d).map { if (idOf(it) == id) block(it) else it })
 
     private fun build(d: Document, features: List<JsonObject>, root: String = d.root): Document {
-        val top = if (features.any { it["type"]?.jsonPrimitive?.content in SKETCHING }) DocumentReader.withSketches(d.source) else d.source
-        return DocumentReader.read(top.with("features", JsonArray(features)).with("root", JsonPrimitive(root)))
+        val top = d.source.with("features", JsonArray(features)).with("root", JsonPrimitive(root))
+        return DocumentReader.read(DocumentReader.withCapabilities(top))
     }
 
     private fun withInputs(o: JsonObject, inputs: List<String>) = when (o.getValue("type").jsonPrimitive.content) {
-        FeatureType.TRANSFORM.word -> o.with("input", JsonPrimitive(inputs.single()))
+        FeatureType.TRANSFORM.word, FeatureType.ROUND.word, FeatureType.BEVEL.word -> o.with("input", JsonPrimitive(inputs.single()))
         FeatureType.PAD.word -> o.with("sketch", JsonPrimitive(inputs.single()))
         else -> o.with("inputs", JsonArray(inputs.map(::JsonPrimitive)))
     }
@@ -285,7 +345,9 @@ object Edits {
     /** The point at 0, 0 that every new sketch starts with. */
     const val ORIGIN = "origin"
 
-    private val SKETCHING = setOf(FeatureType.SKETCH.word, FeatureType.PAD.word)
+    /** The steps of a new round: a quarter of what a new cylinder has. */
+    const val ROUND_STEPS = 8
+
     private val BOX_SIZE = arrayOf<Pair<String, JsonElement>>("x" to number(20.0), "y" to number(20.0), "z" to number(20.0))
     private val L_SHAPE = listOf(Vec2(0.0, 0.0), Vec2(30.0, 0.0), Vec2(30.0, 10.0), Vec2(10.0, 10.0), Vec2(10.0, 20.0), Vec2(0.0, 20.0))
 }

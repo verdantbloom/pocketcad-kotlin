@@ -54,6 +54,13 @@ data class OrbitCamera(
         return copy(halfHeight = (halfHeight * shorter(oldWidth, oldHeight) / shorter(newWidth, newHeight)).coerceIn(1e-3, 1e7))
     }
 
+    /** Where [p] is in the view, in pixels, with how far it is towards the viewer as z. */
+    fun project(p: Vec3, viewWidth: Int, viewHeight: Int): Vec3 {
+        val pixels = viewHeight / (2 * halfHeight)
+        fun along(axis: Vec3) = (p.x - target.x) * axis.x + (p.y - target.y) * axis.y + (p.z - target.z) * axis.z
+        return Vec3(viewWidth / 2.0 + along(right) * pixels, viewHeight / 2.0 - along(up) * pixels, along(toViewer))
+    }
+
     /**
      * Column-major clip matrix for points given relative to [origin]. [depth] is how far in front of
      * and behind the target things are still drawn.

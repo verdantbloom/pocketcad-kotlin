@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import bar.verdantbloom.pocketcad.conformance.Conformance
+import bar.verdantbloom.pocketcad.conformance.CornerConformance
 import bar.verdantbloom.pocketcad.conformance.Fixture
 import bar.verdantbloom.pocketcad.conformance.SolverConformance
 import bar.verdantbloom.pocketcad.core.DocumentReader
@@ -44,6 +45,19 @@ class DeviceConformanceTest {
     @Test fun sharedFixtures() = runAll("shared")
 
     @Test fun sharedVersion2Fixtures() = runAll("shared-v2")
+
+    @Test fun sharedRimFixtures() = runAll("rims")
+
+    @Test fun sharedSketchCorners() {
+        val assets = instrumentation.context.assets
+        fun cases(folder: String) = assets.list(folder).orEmpty().filter { it.endsWith(".json") }.sorted().map { "$folder/$it" }
+        val refused = cases("fixtures/corners/refused")
+        val all = cases("fixtures/corners") + refused
+        assertTrue(refused.isNotEmpty() && all.size > refused.size)
+        val failed = all.map { CornerConformance.run(it, assets.open(it).use { s -> s.readBytes().decodeToString() }) }.filter { it.problem != null }
+        Log.i("pocketcad", "sketch corners: ${all.size - failed.size} of ${all.size} passed (${refused.size} of them must be refused)")
+        assertEquals("", failed.joinToString("\n") { "${it.name}: ${it.problem}" })
+    }
 
     @Test fun sharedSolverCases() {
         val assets = instrumentation.context.assets

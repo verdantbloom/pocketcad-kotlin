@@ -12,8 +12,19 @@ object DocumentReader {
     val ID = Regex("[A-Za-z0-9_.-]{1,64}")
     val SEGMENTS = 3..1024
 
-    /** The only capability of version 2 that this app has. */
+    /** The steps of an arc, or of the quarter circle of a round. */
+    val STEPS = 1..1024
+
+    /** The capabilities of version 2 that this app has. */
     private const val SKETCH = "sketch"
+    private const val RIMS = "rims"
+
+    /** What a file must list in "requires" to hold a feature of this type, or null. */
+    private fun capability(type: String?): String? = when (type) {
+        "sketch", "pad" -> SKETCH
+        "round", "bevel" -> RIMS
+        else -> null
+    }
 
     fun read(text: String): Document {
         val json = try {
@@ -38,27 +49,26 @@ object DocumentReader {
         val list = top["features"] as? JsonArray ?: invalid(null, "The document has no \"features\" list")
         val seen = LinkedHashMap<String, Feature>()
         list.forEachIndexed { index, element ->
-            val feature = readFeature(index, element, seen, version == 2.0, SKETCH in requires)
+            val feature = readFeature(index, element, seen, version == 2.0, requires)
             seen[feature.id] = feature
         }
 
         val root = Values.string(top["root"]) ?: invalid(null, "The document has no \"root\"")
         val result = seen[root] ?: invalid(null, "The root \"$root\" is not a feature in this document")
         if (!result.isSolid) invalid(root, "The root \"$root\" is a sketch, and only a solid can be the result")
-        val source = lowestVersion(top, seen.values)
-        val features = seen.values.toList()
-        return Document(Values.string(top["name"]).orEmpty(), if (features.any(::needsVersion2)) 2 else Values.number(source["version"])!!.toInt(), features, root, source)
+        val source = lowestVersion(top)
+        return Document(Values.string(top["name"]).orEmpty(), Values.number(source["version"])!!.toInt(), seen.values.toList(), root, source)
     }
 
     /** Reads a sketch feature that is not part of a document. */
-    fun readSketch(o: JsonObject): Sketch = readFeature(0, o, emptyMap(), isV2 = true, sketches = true) as Sketch
+    fun readSketch(o: JsonObject): Sketch = readFeature(0, o, emptyMap(), isV2 = true, listOf(SKETCH)) as Sketch
 
     /** Judged before anything else, because a newer file may hold things that would look like mistakes. */
     private fun requires(top: JsonObject): List<String> {
         val list = top["requires"] ?: return emptyList()
         if (list !is JsonArray) invalid(null, "The document needs \"requires\" to be a list")
         val names = list.map { Values.string(it) ?: invalid(null, "The document has something in \"requires\" that is not a name") }
-        val missing = names.filter { it != SKETCH }
+        val missing = names.filter { it != SKETCH && it != RIMS }
         if (missing.isNotEmpty()) {
             val what = missing.joinToString(", ") { "\"${it.take(40)}\"" }
             throw CadException(ErrorCode.UNSUPPORTED, null, "This file needs $what, which this app cannot do yet")
@@ -66,31 +76,37 @@ object DocumentReader {
         return names
     }
 
-    private fun needsVersion2(f: Feature) = f is Sketch || f is Pad
+    /** The capabilities that the features of [top] need. */
+    private fun needed(top: JsonObject): Set<String> =
+        (top["features"] as JsonArray).mapNotNullTo(LinkedHashSet()) { capability(Values.string((it as JsonObject)["type"])) }
 
     /**
-     * Files are written in the lowest version that can hold them. "ext", "params" and "label" only mean something in
-     * version 2, so a file that has them stays there.
+     * Files are written in the lowest version that can hold them, and list exactly the capabilities they need. "ext",
+     * "params" and "label" only mean something in version 2, so a file that has them stays there.
      */
-    internal fun lowestVersion(top: JsonObject, features: Collection<Feature>): JsonObject {
-        if (features.any(::needsVersion2) || Values.number(top["version"]) == 1.0) return top
-        val left = (top["requires"] as? JsonArray)?.filter { Values.string(it) != SKETCH }.orEmpty()
-        val keep = "ext" in top || "params" in top || (top["features"] as JsonArray).any { "label" in (it as JsonObject) }
+    internal fun lowestVersion(top: JsonObject): JsonObject {
+        if (Values.number(top["version"]) == 1.0) return top
+        val needed = needed(top)
+        val listed = (top["requires"] as? JsonArray).orEmpty().map { Values.string(it) }
+        val keep = needed.isNotEmpty() || "ext" in top || "params" in top || (top["features"] as JsonArray).any { "label" in (it as JsonObject) }
+        if (keep && listed.size == needed.size && listed.containsAll(needed)) return top
         return JsonObject(
             LinkedHashMap(top).also {
-                if (left.isEmpty()) it.remove("requires") else it["requires"] = JsonArray(left)
+                if (needed.isEmpty()) it.remove("requires") else it["requires"] = JsonArray(listed.filter(needed::contains).distinct().map(::JsonPrimitive))
                 if (!keep) it["version"] = JsonPrimitive(1)
             },
         )
     }
 
-    /** [top] as a version 2 document that may hold sketches. */
-    internal fun withSketches(top: JsonObject): JsonObject {
+    /** [top] as a document that may hold the features that are in it. */
+    internal fun withCapabilities(top: JsonObject): JsonObject {
+        val needed = needed(top)
         val isV2 = Values.number(top["version"]) == 2.0
         // What a version 1 file kept under this name never meant anything.
         val names = (top["requires"] as? JsonArray)?.takeIf { isV2 }.orEmpty()
-        if (names.any { Values.string(it) == SKETCH }) return top
-        val requires = JsonArray(names + JsonPrimitive(SKETCH))
+        val missing = needed - names.map { Values.string(it) }.toSet()
+        if (missing.isEmpty()) return top
+        val requires = JsonArray(names + missing.map(::JsonPrimitive))
         val out = LinkedHashMap<String, JsonElement>()
         for ((key, value) in top) when (key) {
             "version" -> {
@@ -103,7 +119,7 @@ object DocumentReader {
         return JsonObject(out)
     }
 
-    private fun readFeature(index: Int, element: JsonElement, earlier: Map<String, Feature>, isV2: Boolean, sketches: Boolean): Feature {
+    private fun readFeature(index: Int, element: JsonElement, earlier: Map<String, Feature>, isV2: Boolean, requires: List<String>): Feature {
         val where = "Feature number ${index + 1}"
         val o = element as? JsonObject ?: invalid(null, "$where is not an object")
         val id = Values.string(o["id"]) ?: invalid(null, "$where has no \"id\"")
@@ -114,9 +130,8 @@ object DocumentReader {
 
         val f = Fields(id, "Feature \"$id\"", o)
         val type = f.text("type") ?: f.bad("has no \"type\"")
-        if (isV2 && !sketches && (type == "sketch" || type == "pad")) {
-            f.bad("is a $type, but the file does not list \"sketch\" in \"requires\"")
-        }
+        val capability = capability(type)
+        if (isV2 && capability != null && capability !in requires) f.bad("is a $type, but the file does not list \"$capability\" in \"requires\"")
         return when {
             type == "box" -> Box(id, f.size("x"), f.size("y"), f.size("z"))
             type == "cylinder" -> Cylinder(id, f.size("r"), f.size("h"), f.count("segments", SEGMENTS))
@@ -128,6 +143,8 @@ object DocumentReader {
             type == "intersect" -> Combine(id, BooleanOp.INTERSECT, inputs(f, earlier))
             isV2 && type == "sketch" -> SketchReader(f).read()
             isV2 && type == "pad" -> pad(f, earlier)
+            isV2 && type == "round" -> rim(f, earlier) { RoundShape(f.size("r"), f.count("segments", STEPS)) }
+            isV2 && type == "bevel" -> rim(f, earlier) { f.size("d").let { d -> BevelShape(d, if ("d2" in f.o) f.size("d2") else d) } }
             else -> f.bad("has the unknown type \"$type\"")
         }
     }
@@ -142,6 +159,34 @@ object DocumentReader {
         if (h + h2 <= 0) f.bad("needs a height: \"h\" and \"h2\" are both 0")
         if (!(h + h2).isFinite()) f.bad("has a height that is too large")
         return Pad(f.id, sketch.id, h, h2)
+    }
+
+    /** Only what cannot change with a size or a drawing is judged here. Whether it fits is found when it is computed. */
+    private fun rim(f: Fields, earlier: Map<String, Feature>, shape: () -> RimShape): Rim {
+        val input = reference(f, f.o["input"] ?: f.bad("has no \"input\""), earlier)
+        if (!input.takesRims) f.bad("can only treat the edges of a box, cylinder, extrude or pad, and \"${input.id}\" is none of them")
+        var prism = input
+        val before = ArrayList<Rim>()
+        while (prism is Rim) {
+            before += prism
+            prism = earlier.getValue(prism.input)
+        }
+        val at = Place.entries.find { it.word == f.text("at") } ?: f.bad("needs \"at\" to be \"top\", \"bottom\", \"mouth\" or \"foot\"")
+        if (at.isAtPlane && prism !is Pad) f.bad("has \"at\" as \"${at.word}\", which only a pad has")
+        before.find { !it.at.goesWith(at) }?.let { f.bad("cannot be at the \"${at.word}\", because \"${it.id}\" is at the \"${it.at.word}\"") }
+        val loops = names(f, "loops")
+        val sides = names(f, "sides")
+        if (loops != null && sides != null) f.bad("has both \"loops\" and \"sides\"")
+        if (loops != null && prism !is Pad) f.bad("has \"loops\", which only a pad has")
+        return Rim(f.id, input.id, at, shape(), loops, sides)
+    }
+
+    private fun names(f: Fields, key: String): List<String>? {
+        val a = f.o[key] ?: return null
+        if (a !is JsonArray || a.isEmpty()) f.bad("needs \"$key\" to be a list of names")
+        val names = a.map { Values.string(it) ?: f.bad("has something in \"$key\" that is not a name") }
+        if (names.toSet().size != names.size) f.bad("has a name in \"$key\" twice")
+        return names
     }
 
     private fun vector(f: Fields, name: String): Vec3 {

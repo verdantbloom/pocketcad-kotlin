@@ -40,14 +40,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import bar.verdantbloom.pocketcad.core.BevelShape
 import bar.verdantbloom.pocketcad.core.Combine
 import bar.verdantbloom.pocketcad.core.Cylinder
+import bar.verdantbloom.pocketcad.core.Document
 import bar.verdantbloom.pocketcad.core.Edits
 import bar.verdantbloom.pocketcad.core.Extrude
 import bar.verdantbloom.pocketcad.core.Feature
 import bar.verdantbloom.pocketcad.core.FeatureType
 import bar.verdantbloom.pocketcad.core.NumberText
 import bar.verdantbloom.pocketcad.core.Pad
+import bar.verdantbloom.pocketcad.core.Rim
+import bar.verdantbloom.pocketcad.core.RimPlaces
+import bar.verdantbloom.pocketcad.core.RoundShape
 import bar.verdantbloom.pocketcad.core.Sketch
 import bar.verdantbloom.pocketcad.core.Sphere
 import bar.verdantbloom.pocketcad.core.Transform
@@ -97,6 +102,8 @@ private val FeatureType.label
         FeatureType.INTERSECT -> R.string.type_intersect
         FeatureType.SKETCH -> R.string.type_sketch
         FeatureType.PAD -> R.string.type_pad
+        FeatureType.ROUND -> R.string.type_round
+        FeatureType.BEVEL -> R.string.type_bevel
     }
 
 private val FeatureType.about
@@ -107,6 +114,8 @@ private val FeatureType.about
         FeatureType.INTERSECT -> R.string.about_intersect
         FeatureType.SKETCH -> R.string.about_sketch
         FeatureType.PAD -> R.string.about_pad
+        FeatureType.ROUND -> R.string.about_round
+        FeatureType.BEVEL -> R.string.about_bevel
         else -> null
     }
 
@@ -173,7 +182,7 @@ private fun FeatureRow(model: ModelViewModel, state: ModelState, f: Feature) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(f.type.label), style = small)
                 Text(
-                    detail(f),
+                    detail(f, state.document),
                     if (f.inputs.isEmpty()) Modifier else Modifier.hiddenInPicture(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -197,7 +206,7 @@ fun ProblemText(message: String, modifier: Modifier = Modifier) = Text(
 )
 
 @Composable
-private fun detail(f: Feature): String = when (f) {
+private fun detail(f: Feature, document: Document): String = when (f) {
     is BoxFeature -> listOf(f.x, f.y, f.z).joinToString(" × ", transform = NumberText::of)
     is Cylinder -> "r ${NumberText.of(f.r)} · h ${NumberText.of(f.h)}"
     is Sphere -> "r ${NumberText.of(f.r)}"
@@ -205,6 +214,10 @@ private fun detail(f: Feature): String = when (f) {
     is Transform -> f.input
     is Sketch -> "${f.plane}" + if (f.offset == 0.0) "" else " · ${NumberText.of(f.offset)}"
     is Pad -> "h ${NumberText.of(f.h + f.h2)} · ${f.sketch}"
+    is Rim -> when (val shape = f.shape) {
+        is RoundShape -> "r ${NumberText.of(shape.r)}"
+        is BevelShape -> if (shape.d == shape.d2) NumberText.of(shape.d) else "${NumberText.of(shape.d)} × ${NumberText.of(shape.d2)}"
+    } + " · ${stringResource(RimPlaces.kind(document, f).label)} · ${f.input}"
     is Combine -> f.inputs.joinToString(if (f.type == FeatureType.SUBTRACT) " − " else ", ")
 }
 
@@ -271,7 +284,7 @@ private fun FeatureEditor(model: ModelViewModel, state: ModelState, f: Feature) 
 private fun LazyListScope.inputs(model: ModelViewModel, state: ModelState, f: Feature) {
     itemsIndexed(f.inputs, key = { i, _ -> "input $i" }) { i, input ->
         val label = when (f.type) {
-            FeatureType.TRANSFORM -> stringResource(R.string.solid)
+            FeatureType.TRANSFORM, FeatureType.ROUND, FeatureType.BEVEL -> stringResource(R.string.solid)
             FeatureType.PAD -> stringResource(R.string.type_sketch)
             FeatureType.SUBTRACT -> if (i == 0) stringResource(R.string.base) else stringResource(R.string.cut_away, i)
             else -> stringResource(R.string.solid_number, i + 1)

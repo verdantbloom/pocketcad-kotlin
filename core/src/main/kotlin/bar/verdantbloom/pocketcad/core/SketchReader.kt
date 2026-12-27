@@ -41,7 +41,7 @@ internal class SketchReader(private val top: Fields) {
             "point" -> PointEntity(f.own, f.finite("x"), f.finite("y"), construction)
             "line" -> LineEntity(f.own, ref("a"), ref("b"), construction)
             "circle" -> CircleEntity(f.own, ref("center"), f.finite("r"), f.count("segments", CIRCLE_SEGMENTS), construction)
-            "arc" -> ArcEntity(f.own, ref("center"), ref("start"), ref("end"), f.count("segments", ARC_SEGMENTS), construction)
+            "arc" -> ArcEntity(f.own, ref("center"), ref("start"), ref("end"), f.count("segments", DocumentReader.STEPS), construction)
             null -> f.bad("has no \"type\"")
             else -> f.bad("has the unknown type \"$type\"")
         }
@@ -80,7 +80,6 @@ internal class SketchReader(private val top: Fields) {
 
     companion object {
         val CIRCLE_SEGMENTS = 3..1024
-        val ARC_SEGMENTS = 1..1024
 
         fun word(e: Entity) = when (e) {
             is PointEntity -> "point"

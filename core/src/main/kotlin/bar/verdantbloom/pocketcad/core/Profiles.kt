@@ -10,6 +10,15 @@ import kotlin.math.sin
 /** One solid piece: an outline with holes, all counter-clockwise. */
 class Region(val outline: List<Vec2>, val holes: List<List<Vec2>>)
 
+/** A closed outline. [owners] holds what each step comes from: the one from point k to the next. */
+class Loop(val points: List<Vec2>, val owners: List<String>) {
+    fun turned(counterClockwise: Boolean): Loop {
+        val n = points.size
+        if ((Polygons.counterClockwise(points) === points) == counterClockwise) return this
+        return Loop(points.reversed(), List(n) { owners[(2 * n - 2 - it) % n] })
+    }
+}
+
 /** Why a drawing makes no profile. [entities] are the ones to look at; [reason] names the first of them. */
 class ProfileProblem(val reason: String, val entities: List<String>) : Exception(reason, null, false, false)
 
@@ -55,15 +64,24 @@ object Profiles {
     fun regions(sketch: Sketch): List<Region> {
         val loops = loops(sketch)
         checkContact(loops)
-        val depth = loops.map { l -> loops.count { it !== l && contains(it.points, l.points[0]) } }
-        return loops.indices.filter { depth[it] % 2 == 0 }.map { i ->
-            val holes = loops.indices.filter { depth[it] == depth[i] + 1 && contains(loops[i].points, loops[it].points[0]) }
+        val around = around(loops.map { it.points })
+        return loops.indices.filter { around[it].size % 2 == 0 }.map { i ->
+            val holes = loops.indices.filter { i in around[it] && around[it].size == around[i].size + 1 }
             Region(Polygons.counterClockwise(loops[i].points), holes.map { Polygons.counterClockwise(loops[it].points) })
         }
     }
 
-    /** [owners] holds the curve that each segment comes from. */
-    private class Loop(val points: List<Vec2>, val owners: List<String>)
+    /** The same outlines as [regions], each turned so that the solid is on its left: holes run clockwise. */
+    fun outlines(sketch: Sketch): List<Loop> {
+        val loops = loops(sketch)
+        checkContact(loops)
+        val around = around(loops.map { it.points })
+        return loops.mapIndexed { i, l -> l.turned(counterClockwise = around[i].size % 2 == 0) }
+    }
+
+    /** For each loop, the others that lie around it. */
+    internal fun around(loops: List<List<Vec2>>): List<Set<Int>> =
+        loops.mapIndexed { i, l -> loops.indices.filterTo(HashSet()) { it != i && contains(loops[it], l[0]) } }
 
     private fun loops(sketch: Sketch): List<Loop> {
         val index = SketchIndex(sketch)
@@ -157,7 +175,7 @@ object Profiles {
     }
 
     /** No two segments may come closer than [SAME_PLACE], except neighbours, which must not fold back. */
-    private fun checkContact(loops: List<Loop>) {
+    internal fun checkContact(loops: List<Loop>) {
         val all = loops.flatMapIndexed { l, loop ->
             val p = loop.points
             p.indices.map { Segment(l, it, p[it], p[(it + 1) % p.size], loop.owners[it]) }

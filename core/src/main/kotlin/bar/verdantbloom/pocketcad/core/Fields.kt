@@ -5,17 +5,20 @@ import kotlin.math.abs
 
 /** What a number in a feature means, and so which values it may have. */
 enum class Quantity(val step: Int) {
-    LENGTH(1), EXTENT(1), POSITION(1), ANGLE(15), COUNT(1);
+    LENGTH(1), EXTENT(1), POSITION(1), ANGLE(15), COUNT(1), STEPS(1);
 
     /** What is wrong with [value], phrased to follow the name of the field, or null when it is allowed. */
     fun problem(value: Double): String? = when {
         !value.isFinite() -> "is too large"
         this == LENGTH && value <= 0 -> "must be greater than 0"
         this == EXTENT && value < 0 -> "must be 0 or more"
-        this == COUNT && (value != Math.rint(value) || value.toInt() !in DocumentReader.SEGMENTS) ->
-            "must be a whole number from ${DocumentReader.SEGMENTS.first} to ${DocumentReader.SEGMENTS.last}"
+        this == COUNT -> count(value, DocumentReader.SEGMENTS)
+        this == STEPS -> count(value, DocumentReader.STEPS)
         else -> null
     }
+
+    private fun count(value: Double, range: IntRange) =
+        if (value == Math.rint(value) && value.toInt() in range) null else "must be a whole number from ${range.first} to ${range.last}"
 }
 
 /** Where a number is stored: a field, or one entry of a field that holds a list. */
@@ -38,6 +41,10 @@ val Feature.numbers: List<NumberField>
             NumberField(NumberKey("h"), if (h2 > 0) Quantity.EXTENT else Quantity.LENGTH, h),
             NumberField(NumberKey("h2"), if (h > 0) Quantity.EXTENT else Quantity.LENGTH, h2),
         )
+        is Rim -> when (shape) {
+            is RoundShape -> listOf(length("r", shape.r), NumberField(NumberKey("segments"), Quantity.STEPS, shape.segments.toDouble()))
+            is BevelShape -> listOf(length("d", shape.d), length("d2", shape.d2))
+        }
     }
 
 private fun length(field: String, value: Double) = NumberField(NumberKey(field), Quantity.LENGTH, value)

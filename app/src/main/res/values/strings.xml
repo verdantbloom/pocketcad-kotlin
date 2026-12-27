@@ -57,6 +57,17 @@
     <string name="type_intersect">Intersect</string>
     <string name="type_sketch">Sketch</string>
     <string name="type_pad">Pad</string>
+    <string name="type_round">Round edges</string>
+    <string name="type_bevel">Bevel edges</string>
+    <string name="about_round">Round an outline, a pocket or the foot of a boss</string>
+    <string name="about_bevel">The same with a flat slope</string>
+    <string name="bevel_across">Across</string>
+    <string name="bevel_along">Along wall</string>
+    <string name="rim_top">Top edge</string>
+    <string name="rim_bottom">Bottom edge</string>
+    <string name="rim_opening">Pocket opening</string>
+    <string name="rim_floor">Pocket floor</string>
+    <string name="rim_foot">Foot of the boss</string>
     <string name="about_pad">Raise a sketch to a height</string>
     <string name="about_extrude">Raise an outline to a height</string>
     <string name="about_union">Join solids</string>

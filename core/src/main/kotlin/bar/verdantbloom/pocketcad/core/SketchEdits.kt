@@ -220,6 +220,53 @@ object SketchEdits {
         return draft.build()
     }
 
+    /**
+     * Rounds or bevels the corner of two lines, by the rules of the format: ordinary entities and constraints, no old
+     * point moves, and sizes to the corner are still measured to the sharp corner. Returns the new curve.
+     */
+    fun addCorner(d: Document, sketch: String, one: String, two: String, shape: CornerShape): Drawn {
+        val s = d.feature(sketch) as Sketch
+        val c = Corners.plan(s, one, two, shape)
+        return Draft(d, sketch).run {
+            fun put(p: Vec2) = point(Spot.At(tidy(p.x), tidy(p.y)))
+            val t = listOf(put(c.t1), put(c.t2))
+            val sides = listOf(c.one to c.e1, c.two to c.e2)
+            // What means the length or the middle of a side goes on meaning the full side.
+            for ((line, _) in sides) {
+                val named = now.constraints.filter { (it.type == ConstraintType.EQUAL || it.type == ConstraintType.MIDPOINT) && line.id in it.refs }
+                if (named.isEmpty()) continue
+                val full = line(line.a, line.b, construction = true)
+                for (k in named) edit(k.id) { o -> o.with("refs", JsonArray(o.getValue("refs").jsonArray.map { if (it.jsonPrimitive.content == line.id) JsonPrimitive(full) else it })) }
+            }
+            for ((i, side) in sides.withIndex()) {
+                val (line, end) = side
+                edit(line.id) { it.with(if (line.a == end) "a" else "b", JsonPrimitive(t[i])) }
+            }
+            val new = when (shape) {
+                is Fillet -> {
+                    val (from, to) = if (c.turnsRight) t else t.reversed()
+                    add(
+                        "a", "arc", false, "center" to JsonPrimitive(put(c.center)), "start" to JsonPrimitive(from),
+                        "end" to JsonPrimitive(to), "segments" to JsonPrimitive(shape.segments),
+                    )
+                }
+                is Chamfer -> line(t[0], t[1], construction = false)
+            }
+            for ((line, end) in sides) constraint(ConstraintType.POINT_ON, listOf(end, line.id))
+            when (shape) {
+                is Fillet -> {
+                    for ((i, side) in sides.withIndex()) constraint(ConstraintType.TANGENT, listOf(side.first.id, new, t[i]))
+                    constraint(ConstraintType.RADIUS, listOf(new), shape.r)
+                }
+                is Chamfer -> {
+                    constraint(ConstraintType.DISTANCE, listOf(c.e1, t[0]), shape.d)
+                    constraint(ConstraintType.DISTANCE, listOf(c.e2, t[1]), shape.d2)
+                }
+            }
+            Drawn(build(), new)
+        }
+    }
+
     /** Circles get this many steps, as new cylinders do, and arcs their share of it. */
     const val ROUND = 32
 

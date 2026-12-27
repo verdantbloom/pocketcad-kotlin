@@ -56,9 +56,12 @@ object SolverConformance {
         }
     }
 
-    private fun problem(case: JsonObject): String? {
+    internal fun problem(case: JsonObject): String? {
         val sketch = DocumentReader.readSketch(edited(case.getValue("sketch").jsonObject, case["edit"]))
-        val want = case.getValue("expected").jsonObject
+        return problem(sketch, case.getValue("expected").jsonObject)
+    }
+
+    private fun problem(sketch: Sketch, want: JsonObject): String? {
         fun ids(key: String) = want.getValue(key).jsonArray.map { it.jsonPrimitive.content }.toSet()
         val got = SketchSolver.solve(sketch)
         if (want["status"] == JsonPrimitive("conflicting")) {

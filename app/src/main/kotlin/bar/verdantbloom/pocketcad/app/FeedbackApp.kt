@@ -15,7 +15,7 @@ internal const val FEEDBACK_ORIGIN = "https://cad.verdantbloom.bar"
 private val FORMAT_WORDS = setOf(
     "format", "version", "features", "root", "id", "type", "x", "y", "z", "r", "h", "segments", "points", "input", "inputs",
     "translate", "rotate", "requires", "sketch", "pad", "plane", "offset", "XY", "XZ", "YZ", "h2", "entities", "constraints", "refs", "value",
-    "driving", "construction", "a", "b", "center", "start", "end",
+    "driving", "construction", "a", "b", "center", "start", "end", "round", "bevel", "rims", "at", "top", "bottom", "mouth", "foot", "d", "d2", "loops", "sides",
 ) + ConstraintType.entries.map { it.word }
 
 /** What goes along with the user's words: counts and the error on screen, nothing out of the document. */

@@ -5,6 +5,8 @@ object ErrorCode {
     const val INVALID = "E_INVALID"
     const val UNSUPPORTED = "E_UNSUPPORTED"
     const val PROFILE = "E_PROFILE"
+    const val BROKEN_REF = "E_BROKEN_REF"
+    const val RIM = "E_RIM"
     const val EMPTY_RESULT = "E_EMPTY_RESULT"
     const val KERNEL = "E_KERNEL"
 }

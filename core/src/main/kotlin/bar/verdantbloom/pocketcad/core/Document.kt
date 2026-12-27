@@ -64,6 +64,53 @@ data class Pad(override val id: String, val sketch: String, val h: Double, val h
     override val inputs get() = listOf(sketch)
 }
 
+/** Where a round or bevel goes. Top and bottom are the ends of a prism; mouth and foot are where a pad passes its sketch plane. */
+enum class Place(val word: String) {
+    TOP("top"), BOTTOM("bottom"), MOUTH("mouth"), FOOT("foot");
+
+    /** At the upper of the two ends, or on the way there. */
+    val isUpper get() = this == TOP || this == MOUTH
+    val isAtPlane get() = this == MOUTH || this == FOOT
+
+    /** May both be on one prism? */
+    fun goesWith(o: Place) = this == o || isUpper != o.isUpper && !(isAtPlane && o.isAtPlane)
+}
+
+sealed interface RimShape {
+    /** x is how far the outline is moved in, y the distance from the end; from the wall to the end. */
+    val steps: List<Vec2>
+}
+
+data class RoundShape(val r: Double, val segments: Int) : RimShape {
+    override val steps
+        get() = List(segments + 1) { k ->
+            val angle = 90.0 * k / segments
+            Vec2(r * (1 - Tessellator.cosDeg(angle)), r * (1 - Tessellator.sinDeg(angle)))
+        }
+}
+
+/** [d] goes into the end face, [d2] along the wall. */
+data class BevelShape(val d: Double, val d2: Double) : RimShape {
+    override val steps get() = listOf(Vec2(0.0, d2), Vec2(d, 0.0))
+}
+
+/** A round or bevel along the outline of a prism. Without [loops] and [sides] it takes all of it. */
+data class Rim(
+    override val id: String,
+    val input: String,
+    val at: Place,
+    val shape: RimShape,
+    /** Whole loops of a pad, each by the name of anything in it. */
+    val loops: List<String>? = null,
+    /** Single walls. */
+    val sides: List<String>? = null,
+) : Feature {
+    override val inputs get() = listOf(input)
+}
+
+/** What a round or bevel can be put on. */
+val Feature.takesRims get() = this is Box || this is Cylinder || this is Extrude || this is Pad || this is Rim
+
 /** Everything but a sketch gives a solid. */
 val Feature.isSolid get() = this !is Sketch
 

@@ -26,6 +26,18 @@ class HostConformanceTest {
 
     @Test fun sharedVersion2Fixtures() = runAll("Shared v2", shared.resolveSibling("cad-v2"))
 
+    @Test fun sharedRimFixtures() = runAll("Shared rims", shared.resolveSibling("cad-v2-rims"))
+
+    @Test fun sharedSketchCorners() {
+        val folder = shared.resolveSibling("cad-v2-corners")
+        val cases = CornerConformance.load(folder)
+        val refused = cases.count { it.first.startsWith("refused") }
+        assertTrue(refused > 0 && cases.size > refused)
+        val failed = cases.map { (name, text) -> CornerConformance.run(name, text) }.filter { it.problem != null }
+        println("Shared sketch corners: ${cases.size - failed.size} of ${cases.size} passed ($refused of them must be refused)")
+        assertEquals("", failed.joinToString("\n") { "${it.name}: ${it.problem}" })
+    }
+
     @Test fun sharedSolverCases() {
         val cases = SolverConformance.load(shared.resolveSibling("cad-v2-solve"))
         assertTrue(cases.isNotEmpty())

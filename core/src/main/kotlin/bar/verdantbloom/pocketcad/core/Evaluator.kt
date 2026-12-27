@@ -22,8 +22,10 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
     private val cache = LinkedHashMap<String, Entry>(16, 0.75f, true)
 
     /** [checkCancelled] runs before each feature and may throw to stop the evaluation. */
-    fun evaluate(document: Document, checkCancelled: () -> Unit = {}): Evaluation {
-        val needed = reachable(document)
+    fun evaluate(document: Document, root: String = document.root, checkCancelled: () -> Unit = {}): Evaluation {
+        val needed = reachable(document, root) { it.inputs }
+        // A round or bevel is made from the numbers of its prism, not from its solid.
+        val solids = reachable(document, root) { if (it is Rim) emptyList() else it.inputs }
         val keys = HashMap<String, String>()
         val entries = HashMap<String, Entry>()
         var computed = 0
@@ -33,7 +35,7 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
                 checkCancelled()
                 val key = key(f, f.inputs.map(keys::getValue))
                 keys[f.id] = key
-                if (f is Sketch) continue
+                if (f is Sketch || f.id !in solids) continue
                 entries[f.id] = cache[key] ?: compute(f, document, entries).also {
                     cache[key] = it
                     computed++
@@ -42,9 +44,9 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
         } finally {
             trim(keys.values.toSet())
         }
-        val mesh = entries.getValue(document.root).mesh
+        val mesh = entries.getValue(root).mesh
         if (mesh.isEmpty) {
-            val cause = emptied(document) { entries.getValue(it).mesh.isEmpty }
+            val cause = emptied(document, root) { entries.getValue(it).mesh.isEmpty }
             throw CadException(ErrorCode.EMPTY_RESULT, cause.id, "Feature \"${cause.id}\" leaves nothing: ${whyEmpty(cause)}")
         }
         return Evaluation(mesh, computed)
@@ -56,12 +58,12 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
     }
 
     /** The feature where the solid was lost, which can be an earlier one than the root. */
-    private fun emptied(document: Document, isEmpty: (String) -> Boolean): Feature {
-        var f = document.feature(document.root)!!
+    private fun emptied(document: Document, root: String, isEmpty: (String) -> Boolean): Feature {
+        var f = document.feature(root)!!
         while (true) {
             val before = when {
                 f is Combine && f.op == BooleanOp.SUBTRACT -> f.inputs.take(1)
-                f is Pad -> emptyList()
+                f is Pad || f is Rim -> emptyList()
                 else -> f.inputs
             }.firstOrNull(isEmpty) ?: return f
             f = document.feature(before)!!
@@ -75,7 +77,11 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
     }
 
     private fun compute(f: Feature, document: Document, entries: Map<String, Entry>): Entry = try {
-        if (f is Pad) pad(f, document.feature(f.sketch) as Sketch) else computeUnguarded(f, f.inputs.map(entries::getValue))
+        when (f) {
+            is Pad -> pad(f, document.feature(f.sketch) as Sketch)
+            is Rim -> Entry(finite(f, Rims.mesh(document, f)))
+            else -> computeUnguarded(f, f.inputs.map(entries::getValue))
+        }
     } catch (e: CadException) {
         throw e
     } catch (e: RuntimeException) {
@@ -87,7 +93,7 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
         val regions = try {
             Profiles.regions(sketch)
         } catch (e: ProfileProblem) {
-            throw CadException(ErrorCode.PROFILE, f.id, "Pad \"${f.id}\" cannot use the sketch \"${sketch.id}\": ${e.reason}", e)
+            throw profileProblem(f, sketch, e)
         }
         return Entry(finite(f, Tessellator.pad(f, sketch, regions)))
     }
@@ -102,7 +108,7 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
             is Sphere -> Tessellator.sphere(f)
             is Extrude -> Tessellator.extrude(f)
             is Transform -> Tessellator.transform(inputs[0].mesh, f.translate, f.rotate)
-            is Sketch, is Pad -> error("not made from solids")
+            is Sketch, is Pad, is Rim -> error("not made from solids")
             is Combine -> return if (inputs.size == 1) Entry(inputs[0].mesh) else combine(f, inputs)
         }
         return Entry(finite(f, mesh))
@@ -132,10 +138,10 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
         }
     }
 
-    private fun reachable(document: Document): Set<String> {
-        val needed = hashSetOf(document.root)
+    private fun reachable(document: Document, root: String, inputs: (Feature) -> List<String>): Set<String> {
+        val needed = hashSetOf(root)
         // Inputs are always earlier, so one backwards pass finds everything.
-        for (f in document.features.asReversed()) if (f.id in needed) needed += f.inputs
+        for (f in document.features.asReversed()) if (f.id in needed) needed += inputs(f)
         return needed
     }
 
@@ -150,8 +156,12 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
             // Constraints do not change the solid by themselves; their effect is in the coordinates.
             is Sketch -> f.copy(id = "", constraints = emptyList())
             is Pad -> f.copy(id = "", sketch = "")
+            is Rim -> f.copy(id = "", input = "")
         }
         val digest = MessageDigest.getInstance("SHA-256").digest("$content$inputs".toByteArray())
         return digest.joinToString("") { "%02x".format(it) }
     }
 }
+
+internal fun profileProblem(pad: Pad, sketch: Sketch, e: ProfileProblem) =
+    CadException(ErrorCode.PROFILE, pad.id, "Pad \"${pad.id}\" cannot use the sketch \"${sketch.id}\": ${e.reason}", e)

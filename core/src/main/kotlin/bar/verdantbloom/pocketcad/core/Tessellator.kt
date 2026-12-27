@@ -131,7 +131,7 @@ object Tessellator {
         else -> cos(d * PI / 180)
     }
 
-    private fun ring(r: Double, n: Int) = List(n) { k ->
+    internal fun ring(r: Double, n: Int) = List(n) { k ->
         Vec2(r * cosDeg(360.0 * k / n), r * sinDeg(360.0 * k / n))
     }
 

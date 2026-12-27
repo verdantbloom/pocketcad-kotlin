@@ -60,6 +60,8 @@ private val NumberField.label
         "r" -> R.string.radius
         "h" -> R.string.height
         "h2" -> R.string.height_below
+        "d" -> R.string.bevel_across
+        "d2" -> R.string.bevel_along
         "offset" -> R.string.plane_offset
         "segments" -> R.string.segments
         "translate" -> listOf(R.string.move_x, R.string.move_y, R.string.move_z)[key.index!!]
@@ -78,7 +80,7 @@ val Quantity.unit
     @Composable get() = when (this) {
         Quantity.LENGTH, Quantity.EXTENT, Quantity.POSITION -> stringResource(R.string.mm)
         Quantity.ANGLE -> stringResource(R.string.degrees)
-        Quantity.COUNT -> ""
+        Quantity.COUNT, Quantity.STEPS -> ""
     }
 
 /**
