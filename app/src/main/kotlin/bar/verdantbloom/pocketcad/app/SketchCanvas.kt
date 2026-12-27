@@ -87,7 +87,10 @@ private val REACH = 22.dp
 private const val HOLD = 250L
 
 /** What the finger is doing right now. */
-private class Aim(val snap: Snap?, val at: Vec2)
+private class Aim(val snap: Snap?, val at: Vec2, val point: String? = null) {
+    /** A dragged point is where the solver put it, which can be known only after the finger moved. */
+    fun on(sketch: Sketch) = snap?.at ?: sketch.entities.firstNotNullOfOrNull { (it as? PointEntity)?.takeIf { p -> p.id == point }?.at } ?: at
+}
 
 /** The drawing itself, over the 3D view. Everything here is seen straight from the front of the sketch plane. */
 @Composable
@@ -210,7 +213,7 @@ private fun follow(model: ModelViewModel, sketch: Sketch, grabbed: String, from:
             val x = Picking.round(e.x + to.x - from.x, step)
             val y = Picking.round(e.y + to.y - from.y, step)
             model.dragTo(x - e.x, y - e.y)
-            Aim(null, SketchIndex(sketch).let { (it[grabbed] as? PointEntity)?.at } ?: to)
+            Aim(null, to, grabbed)
         }
         is CircleEntity -> {
             val c = index.center(e)
@@ -246,7 +249,7 @@ private fun Status(state: ModelState, s: Sketching, sketch: Sketch, modifier: Mo
         colors = CardDefaults.cardColors(if (refusal != null) scheme.errorContainer else scheme.surface.copy(alpha = 0.85f)),
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-            Text(freedomText(sketch, s.freedom), style = MaterialTheme.typography.titleSmall, color = if (isFixed(s.freedom)) fixedColor(scheme) else Color.Unspecified)
+            Text(freedomText(sketch, s.freedom), style = MaterialTheme.typography.titleSmall, color = if (isFixed(s.freedom) && sketch.entities.size > 1) fixedColor(scheme) else Color.Unspecified)
             if (refusal != null) {
                 Text(stringResource(R.string.nothing_changed, refusal.removeSuffix(".")), Modifier.hiddenInPicture(), style = MaterialTheme.typography.bodySmall)
                 if (s.conflict.isNotEmpty()) {
@@ -491,7 +494,7 @@ private class Drawing(val on: DrawScope, val sketch: Sketch, val s: Sketching, v
 
     /** The cross, and a circle that shows the place around it larger. */
     fun loupe(aim: Aim) {
-        val at = screen(aim.snap?.at ?: aim.at)
+        val at = screen(aim.on(sketch))
         val r = px(56.dp)
         val color = if (aim.snap?.spot is Spot.On) look.fixed else look.picked
         cross(at, px(14.dp), color)
@@ -517,7 +520,7 @@ private class Drawing(val on: DrawScope, val sketch: Sketch, val s: Sketching, v
             Drawing(this, sketch, s, view, look).cross(center, px(20.dp), color)
         }
         on.drawCircle(color, r, center, style = Stroke(px(2.dp)))
-        val p = aim.snap?.at ?: aim.at
+        val p = aim.on(sketch)
         fun short(v: Double) = NumberText.of(Math.rint(v * 1000) / 1000 + 0.0)
         text("${short(p.x)}, ${short(p.y)}", center + Offset(0f, r - px(14.dp)), look.label.copy(alpha = 1f))
     }

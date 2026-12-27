@@ -8,8 +8,8 @@ Track: FreeCAD-style parametric CAD for Android phones, in Kotlin. Free and open
 Companions: `RESEARCH.md` (sources, and what is unverified) and `SHARED.md` (requests to the shared
 document format). Seed: `../SPEC.md` (format v1). Date: 2026-12-26.
 
-M0 has been built, and M1 except for the parts listed in section 13. That section records what was found and where
-the app differs from the plan. Everything after M1 is still a plan.
+M0 has been built, M1 except for the parts listed in section 13, and from M2 the sketcher, pad and pocket. Section 13
+records what was found and where the app differs from the plan. Everything else is still a plan.
 
 ## 1. Goals and non-goals
 
@@ -605,6 +605,23 @@ checklist, and Licensee.
 - The panel has a fixed place below the 3D view, or beside it from 600 dp of width, instead of a sliding sheet that can
   cover the solid. Numbers use the system's number keyboard, with buttons for one step less or more.
 - The random editing tests use the standard library's random numbers with a fixed seed; Kotest was not needed.
+
+### What the first M2 round found
+
+Built: sketches on XY, XZ and YZ with an offset, all entities and constraints of the shared format, the solver, pad,
+pocket, and reading and writing version 2. Not built yet from the M2 row: revolve, groove, and planes other than these.
+
+- The solver is Levenberg-Marquardt with analytic derivatives, in plain Kotlin without a library. Dragging in a test
+  sketch with 119 constraints and 122 unknowns takes 7 to 9 ms per step on the build machine; not measured on a phone.
+- A pocket is not a feature of the format. It is written as a pad and a subtract, in one step for undo. The cutter
+  sticks out 1 mm where it starts, so that no skin is left.
+- A new sketch starts with a fixed point at the origin, as an ordinary point with a `fix` constraint.
+- Drawing across or straight up adds the matching constraint. Other snaps only join points or use the grid.
+- A change that cannot be solved is refused as a whole, with the constraints in the way. One that only repeats others is
+  accepted and marked.
+- A sketch with a constraint type this version does not know is kept as it is and cannot be edited until that constraint
+  is deleted.
+- An open sketch, its tool and a curve in progress are part of the autosave. The undo history is not, as before.
 
 ### Out of M0
 

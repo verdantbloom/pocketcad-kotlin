@@ -118,6 +118,14 @@ class SketchScreenTest {
         settle()
     }
 
+    /** Shows [width] mm across, or more where the drawing is not high enough for 45 mm. */
+    private fun look(middle: Vec2, width: Double) {
+        settle()
+        val size = canvas.fetchSemanticsNode().size
+        compose.runOnIdle { model.sketchView = SketchView(middle, maxOf(width / size.width, 45.0 / size.height)) }
+        settle()
+    }
+
     private fun tap(x: Double, y: Double) = touch { at -> click(at(x, y)) }
 
     private fun tool(name: String) = press(name, scroll = true)
@@ -139,6 +147,7 @@ class SketchScreenTest {
     }
 
     private fun screenshotNow(name: String) {
+        compose.waitForIdle()
         Thread.sleep(1_000)
         File(context.cacheDir, "$name.png").outputStream().use {
             instrumentation.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it)
@@ -159,7 +168,7 @@ class SketchScreenTest {
         press("Draw")
         assertEquals("sketch1", open.id)
         // A view with a known scale: one step of the grid is never more than 1 mm here.
-        compose.runOnIdle { model.sketchView = SketchView(Vec2(18.0, 10.0), 60.0 / context.resources.displayMetrics.widthPixels) }
+        look(Vec2(18.0, 10.0), 60.0)
         settle()
     }
 
@@ -224,7 +233,7 @@ class SketchScreenTest {
         press("Sketch")
         press("At the end of the solid (10)")
         press("Draw")
-        compose.runOnIdle { model.sketchView = SketchView(Vec2(28.0, 10.0), 58.0 / context.resources.displayMetrics.widthPixels) }
+        look(Vec2(28.0, 10.0), 58.0)
         tool("Rectangle")
         tap(25.0, 5.0)
         tap(35.0, 15.0)
@@ -278,7 +287,7 @@ class SketchScreenTest {
         assertEquals(Tool.LINE, open.tool)
         assertEquals(before.sketching!!.placed, open.placed)
         assertTrue(open.construction)
-        compose.runOnIdle { model.sketchView = SketchView(Vec2(18.0, 10.0), 60.0 / context.resources.displayMetrics.widthPixels) }
+        look(Vec2(18.0, 10.0), 60.0)
         tap(5.0, 5.0)
         assertEquals("the chain goes on and closes", 3, sketch.entities.filterIsInstance<LineEntity>().size)
         assertEquals(emptyList<Any>(), open.placed)

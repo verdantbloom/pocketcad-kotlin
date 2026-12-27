@@ -2,14 +2,16 @@
 
 Parametric CAD (FreeCAD-style): Kotlin for Android. Part of [pocketcad](https://github.com/verdantbloom/pocketcad).
 
-Status: milestone M1, except edge lines, standard views and selecting by tapping the solid. The app makes and edits
-pocketcad documents (format version 1), shows the solid in 3D while you type, and exports a binary STL. Sketches come
-with M2.
+Status: milestone M1, except edge lines, standard views and selecting by tapping the solid, and from M2 sketches with
+constraints, pad and pocket. The app makes and edits pocketcad documents (format versions 1 and 2), shows the solid in
+3D while you type, and exports a binary STL. Not there yet: revolve, sketches on a face, trim, sketch fillets, splines,
+expressions and STEP.
 
 - **Add** offers every feature of the format: box, cylinder, sphere, extrude, move / turn, union, subtract and
   intersect. A new part starts with a box, because the format has no empty document.
 - Tap a feature to change its numbers, its outline or the solids it uses. ⋮ renames, moves or deletes it, or makes it
   the result. A feature can only use earlier ones, and one that is in use cannot be deleted; the app says so.
+- **Add > Sketch** opens a drawing on the XY, XZ or YZ plane, at an offset if you like. See [Sketches](#sketches).
 - Undo and Redo go back up to 200 steps. Typing one number is one step.
 - The work in progress is kept on the phone and comes back when the app was closed or ended. **Save** writes a
   `.pcad` file; the app asks before unsaved changes are dropped. Anything in a file that this version does not know
@@ -19,13 +21,26 @@ with M2.
   internet only for [feedback](#feedback) that you send yourself.
 - An error is shown at the feature that causes it; the last good part stays on screen, greyed out.
 
+## Sketches
+
+- Draw lines in a chain, rectangles, circles, arcs and points. Tap for a place on the grid or an old point. For an exact
+  place, hold and slide: a cross stays above the finger, with an enlarged view and the coordinates.
+- Two fingers move and zoom. With **Select**, drag a point, line or circle; what is constrained stays constrained.
+- Select one or more things to see the constraints that fit them. All 17 types of the format are there. Sizes are typed
+  as numbers, or only measured.
+- The app shows how many degrees of freedom are left, which constraints repeat others, and which ones are in the way of
+  a change that is impossible. An impossible change is not made.
+- **Done** asks what the sketch becomes: a pad, a pad joined to the result, or a pocket cut out of it. A pocket is a pad
+  and a subtract in the file. Changing the sketch later rebuilds the solid.
+- A document without sketches is still written as version 1.
+
 ## Feedback
 
 **Menu > Feedback** opens a form. Nothing is sent before you tap Send. The message, and the picture if it
 stays ticked, become a public issue in this repository.
 
 - Sent: your words, the chosen button, the app and Android versions, the phone model, the screen size, a few counts
-  (triangles, features), whether a feature is being edited, and the error on screen, with names replaced by "…".
+  (triangles, features and, in a sketch, its tool, entities, constraints and degrees of freedom), whether a feature is being edited, and the error on screen, with names replaced by "…".
 - The picture shows only this app's window, with the model as you see it, taken before the form opens. Names and
   messages are painted over.
 - Not sent: the document itself, file names, or anything that identifies the device.
@@ -55,15 +70,16 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`, for arm64 phones with An
 ## Test
 
 The conformance tests need the
-[shared fixtures](https://github.com/verdantbloom/pocketcad/tree/main/fixtures/cad). They are found by themselves
-when this repository is checked out inside pocketcad. Otherwise set `POCKETCAD_FIXTURES` to the `fixtures/cad` folder.
+[shared fixtures](https://github.com/verdantbloom/pocketcad/tree/main/fixtures): `cad`, `cad-v2` and `cad-v2-solve`. They are found by themselves
+when this repository is checked out inside pocketcad. Otherwise set `POCKETCAD_FIXTURES` to the `fixtures/cad` folder,
+with the other two beside it.
 
 ```
 ./gradlew test                            # on this machine, with Manifold built for it
 ./gradlew :app:connectedDebugAndroidTest  # on a connected phone or emulator
 ```
 
-Both run every shared fixture and those in `fixtures-local/`. The device tests also check drawing, the editor
+Both run every shared fixture and those in `fixtures-local/`. The device tests also check drawing, the editor, sketching
 and the feedback form; the screen tests are skipped while the phone is locked. Gradle removes the app from the
 phone after the device tests, so install it again afterwards.
 
@@ -86,7 +102,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | Folder | Contents |
 |---|---|
-| `core` | Document model, editing, undo, validation, tessellation, evaluation, STL, camera maths. Plain Kotlin, no Android |
+| `core` | Document model, editing, undo, validation, sketch solver, profiles, tessellation, evaluation, STL, camera maths. Plain Kotlin, no Android |
 | `native` | The JNI layer and the script that fetches Manifold |
 | `kernel-jni` | The Kotlin side of the kernel, and its build for this machine |
 | `kernel-android` | The same native code built for phones |
