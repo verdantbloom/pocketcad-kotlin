@@ -47,5 +47,14 @@ class Document internal constructor(
     val root: String,
     val source: JsonObject,
 ) {
+    /** The numbers that were not edited are written exactly as they were read. */
     fun toJson(): String = source.toString()
+
+    fun feature(id: String): Feature? = features.find { it.id == id }
+
+    /** The features that take [id] as an input, in document order. */
+    fun usersOf(id: String): List<String> = features.filter { id in it.inputs }.map { it.id }
+
+    override fun equals(other: Any?) = this === other || other is Document && source == other.source
+    override fun hashCode() = source.hashCode()
 }

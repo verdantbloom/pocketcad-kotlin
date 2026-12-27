@@ -10,9 +10,9 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** Reads and validates format version 1. Every rejection is a [CadException]. */
 object DocumentReader {
-    private val ID = Regex("[A-Za-z0-9_.-]{1,64}")
+    val ID = Regex("[A-Za-z0-9_.-]{1,64}")
     private val NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
-    private val SEGMENTS = 3..1024
+    val SEGMENTS = 3..1024
 
     fun read(text: String): Document {
         val json = try {
@@ -20,8 +20,10 @@ object DocumentReader {
         } catch (e: SerializationException) {
             throw CadException(ErrorCode.INVALID, null, "This file is not valid JSON", e)
         }
-        val top = json as? JsonObject ?: invalid(null, "This file is not a pocketcad document")
+        return read(json as? JsonObject ?: invalid(null, "This file is not a pocketcad document"))
+    }
 
+    fun read(top: JsonObject): Document {
         if (string(top["format"]) != "pocketcad") {
             invalid(null, "This file is not a pocketcad document (wrong \"format\")")
         }

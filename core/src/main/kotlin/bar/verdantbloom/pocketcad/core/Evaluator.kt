@@ -43,10 +43,8 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
         }
         val mesh = entries.getValue(document.root).mesh
         if (mesh.isEmpty) {
-            throw CadException(
-                ErrorCode.EMPTY_RESULT, document.root,
-                "The result \"${document.root}\" is empty: nothing is left of the solid",
-            )
+            val cause = emptied(document) { entries.getValue(it).mesh.isEmpty }
+            throw CadException(ErrorCode.EMPTY_RESULT, cause.id, "Feature \"${cause.id}\" leaves nothing: ${whyEmpty(cause)}")
         }
         return Evaluation(mesh, computed)
     }
@@ -56,7 +54,34 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
         cache.clear()
     }
 
-    private fun compute(f: Feature, inputs: List<Entry>): Entry {
+    /** The feature where the solid was lost, which can be an earlier one than the root. */
+    private fun emptied(document: Document, isEmpty: (String) -> Boolean): Feature {
+        var f = document.feature(document.root)!!
+        while (true) {
+            val before = when {
+                f is Combine && f.op == BooleanOp.SUBTRACT -> f.inputs.take(1)
+                else -> f.inputs
+            }.firstOrNull(isEmpty) ?: return f
+            f = document.feature(before)!!
+        }
+    }
+
+    private fun whyEmpty(f: Feature) = when ((f as? Combine)?.op) {
+        BooleanOp.SUBTRACT -> "everything is cut away"
+        BooleanOp.INTERSECT -> "its inputs do not overlap"
+        else -> "it has no volume"
+    }
+
+    private fun compute(f: Feature, inputs: List<Entry>): Entry = try {
+        computeUnguarded(f, inputs)
+    } catch (e: CadException) {
+        throw e
+    } catch (e: RuntimeException) {
+        // A fault in the geometry code must show up at the feature instead of ending the app.
+        throw CadException(ErrorCode.KERNEL, f.id, "Feature \"${f.id}\" could not be computed: ${e.message ?: e.javaClass.simpleName}", e)
+    }
+
+    private fun computeUnguarded(f: Feature, inputs: List<Entry>): Entry {
         val mesh = when (f) {
             is Box -> Tessellator.box(f)
             is Cylinder -> Tessellator.cylinder(f)
@@ -71,17 +96,15 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
         return Entry(mesh)
     }
 
-    private fun combine(f: Combine, inputs: List<Entry>): Entry = try {
+    private fun combine(f: Combine, inputs: List<Entry>): Entry {
         val solids = inputs.map { e -> e.solid ?: kernel.fromMesh(e.mesh).also { e.solid = it } }
         val result = kernel.combine(f.op, solids)
-        try {
+        return try {
             Entry(result.toMesh()).also { it.solid = result }
         } catch (e: Throwable) {
             result.close()
             throw e
         }
-    } catch (e: KernelException) {
-        throw CadException(ErrorCode.KERNEL, f.id, "Feature \"${f.id}\" could not be computed: ${e.message}", e)
     }
 
     /** Drops the least recently used entries over the budget, but never the ones just used. */
