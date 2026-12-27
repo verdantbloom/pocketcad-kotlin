@@ -9,10 +9,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Every feature type of format version 1. [word] is its name in the file. */
+/** Every feature type this app knows. [word] is its name in the file. */
 enum class FeatureType(val word: String) {
     BOX("box"), CYLINDER("cylinder"), SPHERE("sphere"), EXTRUDE("extrude"), TRANSFORM("transform"),
     UNION("union"), SUBTRACT("subtract"), INTERSECT("intersect"),
+    SKETCH("sketch"), PAD("pad"),
 }
 
 val Feature.type: FeatureType
@@ -27,6 +28,8 @@ val Feature.type: FeatureType
             BooleanOp.SUBTRACT -> FeatureType.SUBTRACT
             BooleanOp.INTERSECT -> FeatureType.INTERSECT
         }
+        is Sketch -> FeatureType.SKETCH
+        is Pad -> FeatureType.PAD
     }
 
 /**
@@ -52,25 +55,77 @@ object Edits {
 
     /**
      * Appends a feature with starting values and makes it the result, so that it is what is shown. A transform
-     * takes [on], or else the result; a boolean takes the last two features that nothing uses yet.
+     * takes [on], or else the result; a boolean takes the last two solids that nothing uses yet; a pad takes the
+     * sketch [on], or else the last one. A new sketch is on XY and is not the result, because it is no solid.
      */
     fun add(d: Document, type: FeatureType, on: String? = null): Added {
-        val id = generateSequence(1) { it + 1 }.map { "${type.word}$it" }.first { d.feature(it) == null }
+        if (type == FeatureType.SKETCH) return create(d, Plane.XY, 0.0)
+        val id = freeId(d, type.word)
         val fields = when (type) {
             FeatureType.BOX -> BOX_SIZE
             FeatureType.CYLINDER -> arrayOf("r" to number(5.0), "h" to number(30.0), "segments" to number(32.0))
             FeatureType.SPHERE -> arrayOf("r" to number(10.0), "segments" to number(32.0))
             FeatureType.EXTRUDE -> arrayOf("points" to points(L_SHAPE), "h" to number(10.0))
             FeatureType.TRANSFORM -> arrayOf(
-                "input" to JsonPrimitive(on ?: d.root), "translate" to numbers(0.0, 0.0, 0.0), "rotate" to numbers(0.0, 0.0, 0.0),
+                "input" to JsonPrimitive(on?.takeIf { d.feature(it)?.isSolid == true } ?: d.root), "translate" to numbers(0.0, 0.0, 0.0), "rotate" to numbers(0.0, 0.0, 0.0),
             )
+            FeatureType.PAD -> {
+                val sketch = d.feature(on.orEmpty()) as? Sketch ?: d.features.lastOrNull { it is Sketch }
+                    ?: refuse(on ?: d.root, "A pad needs a sketch. Draw one first")
+                arrayOf("sketch" to JsonPrimitive(sketch.id), "h" to number(10.0))
+            }
             else -> arrayOf("inputs" to JsonArray(looseEnds(d).map(::JsonPrimitive)))
         }
         return Added(build(d, json(d) + feature(id, type, *fields), root = id), id)
     }
 
+    /** Appends a sketch that holds one point, fixed at 0, 0, to measure from. */
+    fun create(d: Document, plane: Plane, offset: Double): Added {
+        val id = freeId(d, FeatureType.SKETCH.word)
+        val origin = JsonObject(linkedMapOf("id" to JsonPrimitive(ORIGIN), "type" to JsonPrimitive("point"), "x" to number(0.0), "y" to number(0.0)))
+        val fix = JsonObject(
+            linkedMapOf("id" to JsonPrimitive("$ORIGIN-fix"), "type" to JsonPrimitive("fix"), "refs" to JsonArray(listOf(JsonPrimitive(ORIGIN)))),
+        )
+        val sketch = feature(
+            id, FeatureType.SKETCH, "plane" to JsonPrimitive(plane.name), "offset" to number(offset),
+            "entities" to JsonArray(listOf(origin)), "constraints" to JsonArray(listOf(fix)),
+        )
+        return Added(build(d, json(d) + sketch), id)
+    }
+
+    fun setPlane(d: Document, id: String, plane: Plane): Document =
+        if ((need(d, id) as Sketch).plane == plane) d else change(d, id) { it.with("plane", JsonPrimitive(plane.name)) }
+
+    /** Raises a sketch into a solid, the new result. With [join] it becomes one with what was the result before. */
+    fun pad(d: Document, sketch: String, h: Double, h2: Double, join: Boolean): Added {
+        val pad = freeId(d, FeatureType.PAD.word)
+        val solid = padOf(pad, sketch, h, h2)
+        if (!join) return Added(build(d, json(d) + solid, root = pad), pad)
+        val union = freeId(d, FeatureType.UNION.word)
+        return Added(build(d, json(d) + solid + feature(union, FeatureType.UNION, "inputs" to strings(d.root, pad)), root = union), pad)
+    }
+
+    /** Cuts a sketch out of the result: a pad and a subtract, made in one step. */
+    fun pocket(d: Document, sketch: String, h: Double, h2: Double): Added {
+        val pocket = generateSequence(1) { it + 1 }.map { "pocket$it" }.first { d.feature(it) == null && d.feature("$it-cut") == null }
+        val cut = feature(pocket, FeatureType.SUBTRACT, "inputs" to strings(d.root, "$pocket-cut"))
+        return Added(build(d, json(d) + padOf("$pocket-cut", sketch, h, h2) + cut, root = pocket), pocket)
+    }
+
+    private fun padOf(id: String, sketch: String, h: Double, h2: Double) =
+        if (h2 == 0.0) feature(id, FeatureType.PAD, "sketch" to JsonPrimitive(sketch), "h" to number(h))
+        else feature(id, FeatureType.PAD, "sketch" to JsonPrimitive(sketch), "h" to number(h), "h2" to number(h2))
+
+    /** Replaces the lists of a sketch. */
+    internal fun setSketch(d: Document, id: String, entities: List<JsonObject>, constraints: List<JsonObject>): Document = change(d, id) {
+        val drawn = it.with("entities", JsonArray(entities))
+        if (constraints.isEmpty() && "constraints" !in it) drawn else drawn.with("constraints", JsonArray(constraints))
+    }
+
+    private fun freeId(d: Document, word: String) = generateSequence(1) { it + 1 }.map { "$word$it" }.first { d.feature(it) == null }
+
     private fun looseEnds(d: Document): List<String> {
-        val loose = d.features.map { it.id }.filter { d.usersOf(it).isEmpty() }
+        val loose = d.features.filter { it.isSolid }.map { it.id }.filter { d.usersOf(it).isEmpty() }
         val last = loose.takeLast(2)
         return if (d.root in loose && d.root !in last) listOf(d.root, last.last()) else last
     }
@@ -95,11 +150,12 @@ object Edits {
         }
     }
 
-    /** The features that may take [slot] of [id]: all but itself and those built from it. */
+    /** The features that [id] may take as an input: of the kind it needs, and neither itself nor built from it. */
     fun inputChoices(d: Document, id: String): List<String> {
         val dependent = hashSetOf(id)
         for (f in d.features) if (f.inputs.any(dependent::contains)) dependent += f.id
-        return d.features.map { it.id }.filter { it !in dependent }
+        val solids = d.feature(id) !is Pad
+        return d.features.filter { it.isSolid == solids && it.id !in dependent }.map { it.id }
     }
 
     /**
@@ -110,6 +166,7 @@ object Edits {
         val f = need(d, id)
         if (f.inputs.getOrNull(slot) == input) return d
         if (slot >= f.inputs.size && f !is Combine) refuse(id, "\"$id\" cannot take another input")
+        if (need(d, input).isSolid == f is Pad) refuse(id, "\"$id\" needs a ${if (f is Pad) "sketch" else "solid"}, and \"$input\" is none")
         if (input !in inputChoices(d, id)) refuse(id, "\"$input\" is built from \"$id\", so \"$id\" cannot use it")
         val inputs = f.inputs.toMutableList()
         val other = inputs.indexOf(input)
@@ -167,12 +224,16 @@ object Edits {
         val f = need(d, id)
         val users = d.usersOf(id)
         if (users.isNotEmpty()) refuse(id, "\"$id\" cannot be deleted, because it is used by ${users.joinToString(" and ") { "\"$it\"" }}")
-        if (d.features.size == 1) refuse(id, "A part needs at least one feature, so the last one cannot be deleted")
+        val solids = d.features.filter { it.isSolid && it.id != id }.map { it.id }
+        if (solids.isEmpty()) refuse(id, "A part needs at least one solid, so the last one cannot be deleted")
         val left = json(d).filter { idOf(it) != id }
-        return build(d, left, root = if (d.root != id) d.root else f.inputs.firstOrNull() ?: idOf(left.last()))
+        return build(d, left, root = if (d.root != id) d.root else f.inputs.firstOrNull(solids::contains) ?: solids.last())
     }
 
-    fun setRoot(d: Document, id: String): Document = if (id == d.root) d else build(d, json(d), root = need(d, id).id)
+    fun setRoot(d: Document, id: String): Document {
+        if (!need(d, id).isSolid) refuse(id, "\"$id\" is a sketch. Make a pad of it to get a solid")
+        return if (id == d.root) d else build(d, json(d), root = id)
+    }
 
     fun setName(d: Document, name: String): Document =
         if (name == d.name) d else DocumentReader.read(d.source.with("name", JsonPrimitive(name)))
@@ -194,30 +255,37 @@ object Edits {
     private fun change(d: Document, id: String, block: (JsonObject) -> JsonObject) =
         build(d, json(d).map { if (idOf(it) == id) block(it) else it })
 
-    private fun build(d: Document, features: List<JsonObject>, root: String = d.root): Document =
-        DocumentReader.read(d.source.with("features", JsonArray(features)).with("root", JsonPrimitive(root)))
+    private fun build(d: Document, features: List<JsonObject>, root: String = d.root): Document {
+        val top = if (features.any { it["type"]?.jsonPrimitive?.content in SKETCHING }) DocumentReader.withSketches(d.source) else d.source
+        return DocumentReader.read(top.with("features", JsonArray(features)).with("root", JsonPrimitive(root)))
+    }
 
-    private fun withInputs(o: JsonObject, inputs: List<String>) =
-        if (o.getValue("type").jsonPrimitive.content == FeatureType.TRANSFORM.word) {
-            o.with("input", JsonPrimitive(inputs.single()))
-        } else {
-            o.with("inputs", JsonArray(inputs.map(::JsonPrimitive)))
-        }
+    private fun withInputs(o: JsonObject, inputs: List<String>) = when (o.getValue("type").jsonPrimitive.content) {
+        FeatureType.TRANSFORM.word -> o.with("input", JsonPrimitive(inputs.single()))
+        FeatureType.PAD.word -> o.with("sketch", JsonPrimitive(inputs.single()))
+        else -> o.with("inputs", JsonArray(inputs.map(::JsonPrimitive)))
+    }
 
     /** Replaces a value without changing the order of the keys. */
-    private fun JsonObject.with(key: String, value: JsonElement) = JsonObject(LinkedHashMap(this).also { it[key] = value })
+    internal fun JsonObject.with(key: String, value: JsonElement) = JsonObject(LinkedHashMap(this).also { it[key] = value })
 
     private fun JsonArray.with(index: Int, value: JsonElement) = JsonArray(mapIndexed { i, old -> if (i == index) value else old })
 
     private fun feature(id: String, type: FeatureType, vararg fields: Pair<String, JsonElement>) =
         JsonObject(linkedMapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type.word), *fields))
 
-    private fun number(v: Double): JsonPrimitive = if (v == Math.rint(v) && Math.abs(v) < 1e15) JsonPrimitive(v.toLong()) else JsonPrimitive(v)
+    internal fun number(v: Double): JsonPrimitive = if (v == Math.rint(v) && Math.abs(v) < 1e15) JsonPrimitive(v.toLong()) else JsonPrimitive(v)
 
     private fun numbers(vararg v: Double) = JsonArray(v.map(::number))
 
+    private fun strings(vararg s: String) = JsonArray(s.map(::JsonPrimitive))
+
     private fun points(p: List<Vec2>) = JsonArray(p.map { numbers(it.x, it.y) })
 
+    /** The point at 0, 0 that every new sketch starts with. */
+    const val ORIGIN = "origin"
+
+    private val SKETCHING = setOf(FeatureType.SKETCH.word, FeatureType.PAD.word)
     private val BOX_SIZE = arrayOf<Pair<String, JsonElement>>("x" to number(20.0), "y" to number(20.0), "z" to number(20.0))
     private val L_SHAPE = listOf(Vec2(0.0, 0.0), Vec2(30.0, 0.0), Vec2(30.0, 10.0), Vec2(10.0, 10.0), Vec2(10.0, 20.0), Vec2(0.0, 20.0))
 }

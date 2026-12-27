@@ -33,7 +33,8 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
                 checkCancelled()
                 val key = key(f, f.inputs.map(keys::getValue))
                 keys[f.id] = key
-                entries[f.id] = cache[key] ?: compute(f, f.inputs.map(entries::getValue)).also {
+                if (f is Sketch) continue
+                entries[f.id] = cache[key] ?: compute(f, document, entries).also {
                     cache[key] = it
                     computed++
                 }
@@ -60,6 +61,7 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
         while (true) {
             val before = when {
                 f is Combine && f.op == BooleanOp.SUBTRACT -> f.inputs.take(1)
+                f is Pad -> emptyList()
                 else -> f.inputs
             }.firstOrNull(isEmpty) ?: return f
             f = document.feature(before)!!
@@ -72,14 +74,26 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
         else -> "it has no volume"
     }
 
-    private fun compute(f: Feature, inputs: List<Entry>): Entry = try {
-        computeUnguarded(f, inputs)
+    private fun compute(f: Feature, document: Document, entries: Map<String, Entry>): Entry = try {
+        if (f is Pad) pad(f, document.feature(f.sketch) as Sketch) else computeUnguarded(f, f.inputs.map(entries::getValue))
     } catch (e: CadException) {
         throw e
     } catch (e: RuntimeException) {
         // A fault in the geometry code must show up at the feature instead of ending the app.
         throw CadException(ErrorCode.KERNEL, f.id, "Feature \"${f.id}\" could not be computed: ${e.message ?: e.javaClass.simpleName}", e)
     }
+
+    private fun pad(f: Pad, sketch: Sketch): Entry {
+        val regions = try {
+            Profiles.regions(sketch)
+        } catch (e: ProfileProblem) {
+            throw CadException(ErrorCode.PROFILE, f.id, "Pad \"${f.id}\" cannot use the sketch \"${sketch.id}\": ${e.reason}", e)
+        }
+        return Entry(finite(f, Tessellator.pad(f, sketch, regions)))
+    }
+
+    private fun finite(f: Feature, mesh: Mesh?): Mesh =
+        mesh?.takeIf(Mesh::isFinite) ?: throw CadException(ErrorCode.INVALID, f.id, "Feature \"${f.id}\" is too large to compute")
 
     private fun computeUnguarded(f: Feature, inputs: List<Entry>): Entry {
         val mesh = when (f) {
@@ -88,12 +102,10 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
             is Sphere -> Tessellator.sphere(f)
             is Extrude -> Tessellator.extrude(f)
             is Transform -> Tessellator.transform(inputs[0].mesh, f.translate, f.rotate)
+            is Sketch, is Pad -> error("not made from solids")
             is Combine -> return if (inputs.size == 1) Entry(inputs[0].mesh) else combine(f, inputs)
         }
-        if (!mesh.isFinite()) {
-            throw CadException(ErrorCode.INVALID, f.id, "Feature \"${f.id}\" is too large to compute")
-        }
-        return Entry(mesh)
+        return Entry(finite(f, mesh))
     }
 
     private fun combine(f: Combine, inputs: List<Entry>): Entry {
@@ -135,6 +147,9 @@ class Evaluator(private val kernel: Kernel, private val cacheBytes: Long = 128L 
             is Extrude -> f.copy(id = "")
             is Transform -> f.copy(id = "", input = "")
             is Combine -> f.copy(id = "", inputs = emptyList())
+            // Constraints do not change the solid by themselves; their effect is in the coordinates.
+            is Sketch -> f.copy(id = "", constraints = emptyList())
+            is Pad -> f.copy(id = "", sketch = "")
         }
         val digest = MessageDigest.getInstance("SHA-256").digest("$content$inputs".toByteArray())
         return digest.joinToString("") { "%02x".format(it) }

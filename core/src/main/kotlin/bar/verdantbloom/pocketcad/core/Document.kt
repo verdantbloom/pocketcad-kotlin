@@ -36,6 +36,37 @@ data class Combine(
     override val inputs: List<String>,
 ) : Feature
 
+/** The base planes. Each has a right-handed frame: sketch x, sketch y, and the normal, along which [Sketch.offset] counts. */
+enum class Plane(val x: Vec3, val y: Vec3, val normal: Vec3) {
+    XY(Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0)),
+    XZ(Vec3(1.0, 0.0, 0.0), Vec3(0.0, 0.0, 1.0), Vec3(0.0, -1.0, 0.0)),
+    YZ(Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0), Vec3(1.0, 0.0, 0.0));
+
+    /** The world point at ([px], [py]) in the sketch and height [w] along the normal. */
+    fun place(px: Double, py: Double, w: Double): Vec3 = when (this) {
+        XY -> Vec3(px, py, w)
+        XZ -> Vec3(px, -w, py)
+        YZ -> Vec3(w, px, py)
+    }
+}
+
+/** A flat drawing. It makes no solid by itself; a [Pad] does. */
+data class Sketch(
+    override val id: String,
+    val plane: Plane,
+    val offset: Double,
+    val entities: List<Entity>,
+    val constraints: List<Constraint>,
+) : Feature
+
+/** The profile of [sketch], from [h2] below its plane to [h] above it. */
+data class Pad(override val id: String, val sketch: String, val h: Double, val h2: Double) : Feature {
+    override val inputs get() = listOf(sketch)
+}
+
+/** Everything but a sketch gives a solid. */
+val Feature.isSolid get() = this !is Sketch
+
 /**
  * A validated document. [source] is the JSON it was read from, kept whole so that fields this
  * version does not know survive a save.

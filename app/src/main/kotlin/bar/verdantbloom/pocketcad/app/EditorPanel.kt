@@ -47,6 +47,8 @@ import bar.verdantbloom.pocketcad.core.Extrude
 import bar.verdantbloom.pocketcad.core.Feature
 import bar.verdantbloom.pocketcad.core.FeatureType
 import bar.verdantbloom.pocketcad.core.NumberText
+import bar.verdantbloom.pocketcad.core.Pad
+import bar.verdantbloom.pocketcad.core.Sketch
 import bar.verdantbloom.pocketcad.core.Sphere
 import bar.verdantbloom.pocketcad.core.Transform
 import bar.verdantbloom.pocketcad.core.numbers
@@ -91,6 +93,8 @@ private val FeatureType.label
         FeatureType.UNION -> R.string.type_union
         FeatureType.SUBTRACT -> R.string.type_subtract
         FeatureType.INTERSECT -> R.string.type_intersect
+        FeatureType.SKETCH -> R.string.type_sketch
+        FeatureType.PAD -> R.string.type_pad
     }
 
 private val FeatureType.about
@@ -99,6 +103,7 @@ private val FeatureType.about
         FeatureType.UNION -> R.string.about_union
         FeatureType.SUBTRACT -> R.string.about_subtract
         FeatureType.INTERSECT -> R.string.about_intersect
+        FeatureType.PAD -> R.string.about_pad
         else -> null
     }
 
@@ -191,6 +196,8 @@ private fun detail(f: Feature): String = when (f) {
     is Sphere -> "r ${NumberText.of(f.r)}"
     is Extrude -> "${stringResource(R.string.points_count, f.points.size)} · h ${NumberText.of(f.h)}"
     is Transform -> f.input
+    is Sketch -> "${f.plane}" + if (f.offset == 0.0) "" else " · ${NumberText.of(f.offset)}"
+    is Pad -> "h ${NumberText.of(f.h + f.h2)} · ${f.sketch}"
     is Combine -> f.inputs.joinToString(if (f.type == FeatureType.SUBTRACT) " − " else ", ")
 }
 
@@ -257,6 +264,7 @@ private fun LazyListScope.inputs(model: ModelViewModel, state: ModelState, f: Fe
     itemsIndexed(f.inputs, key = { i, _ -> "input $i" }) { i, input ->
         val label = when (f.type) {
             FeatureType.TRANSFORM -> stringResource(R.string.solid)
+            FeatureType.PAD -> stringResource(R.string.type_sketch)
             FeatureType.SUBTRACT -> if (i == 0) stringResource(R.string.base) else stringResource(R.string.cut_away, i)
             else -> stringResource(R.string.solid_number, i + 1)
         }

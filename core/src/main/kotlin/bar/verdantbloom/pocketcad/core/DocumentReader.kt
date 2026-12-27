@@ -4,15 +4,16 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Reads and validates format version 1. Every rejection is a [CadException]. */
+/** Reads and validates format versions 1 and 2. Every rejection is a [CadException]. */
 object DocumentReader {
     val ID = Regex("[A-Za-z0-9_.-]{1,64}")
-    private val NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
     val SEGMENTS = 3..1024
+
+    /** The only capability of version 2 that this app has. */
+    private const val SKETCH = "sketch"
 
     fun read(text: String): Document {
         val json = try {
@@ -24,119 +25,159 @@ object DocumentReader {
     }
 
     fun read(top: JsonObject): Document {
-        if (string(top["format"]) != "pocketcad") {
+        if (Values.string(top["format"]) != "pocketcad") {
             invalid(null, "This file is not a pocketcad document (wrong \"format\")")
         }
-        val version = number(top["version"]) ?: invalid(null, "The document has no valid \"version\"")
-        if (version != 1.0) {
-            invalid(null, "Version ${plain(top["version"])} is not supported; this app reads version 1")
+        val version = Values.number(top["version"]) ?: invalid(null, "The document has no valid \"version\"")
+        if (version != 1.0 && version != 2.0) {
+            invalid(null, "Version ${Values.plain(top["version"])} is not supported; this app reads versions 1 and 2")
         }
+        // In version 1 "requires" is a field like any other unknown one.
+        val requires = if (version == 2.0) requires(top) else emptyList()
 
         val list = top["features"] as? JsonArray ?: invalid(null, "The document has no \"features\" list")
-        val seen = LinkedHashSet<String>()
-        val features = list.mapIndexed { index, element ->
-            val feature = readFeature(index, element, seen)
-            seen += feature.id
-            feature
+        val seen = LinkedHashMap<String, Feature>()
+        list.forEachIndexed { index, element ->
+            val feature = readFeature(index, element, seen, version == 2.0, SKETCH in requires)
+            seen[feature.id] = feature
         }
 
-        val root = string(top["root"]) ?: invalid(null, "The document has no \"root\"")
-        if (root !in seen) invalid(null, "The root \"$root\" is not a feature in this document")
-        return Document(string(top["name"]).orEmpty(), 1, features, root, top)
+        val root = Values.string(top["root"]) ?: invalid(null, "The document has no \"root\"")
+        val result = seen[root] ?: invalid(null, "The root \"$root\" is not a feature in this document")
+        if (!result.isSolid) invalid(root, "The root \"$root\" is a sketch, and only a solid can be the result")
+        val source = lowestVersion(top, seen.values)
+        val features = seen.values.toList()
+        return Document(Values.string(top["name"]).orEmpty(), if (features.any(::needsVersion2)) 2 else Values.number(source["version"])!!.toInt(), features, root, source)
     }
 
-    private fun readFeature(index: Int, element: JsonElement, earlier: Set<String>): Feature {
+    /** Reads a sketch feature that is not part of a document. */
+    fun readSketch(o: JsonObject): Sketch = readFeature(0, o, emptyMap(), isV2 = true, sketches = true) as Sketch
+
+    /** Judged before anything else, because a newer file may hold things that would look like mistakes. */
+    private fun requires(top: JsonObject): List<String> {
+        val list = top["requires"] ?: return emptyList()
+        if (list !is JsonArray) invalid(null, "The document needs \"requires\" to be a list")
+        val names = list.map { Values.string(it) ?: invalid(null, "The document has something in \"requires\" that is not a name") }
+        val missing = names.filter { it != SKETCH }
+        if (missing.isNotEmpty()) {
+            val what = missing.joinToString(", ") { "\"${it.take(40)}\"" }
+            throw CadException(ErrorCode.UNSUPPORTED, null, "This file needs $what, which this app cannot do yet")
+        }
+        return names
+    }
+
+    private fun needsVersion2(f: Feature) = f is Sketch || f is Pad
+
+    /**
+     * Files are written in the lowest version that can hold them. "ext", "params" and "label" only mean something in
+     * version 2, so a file that has them stays there.
+     */
+    internal fun lowestVersion(top: JsonObject, features: Collection<Feature>): JsonObject {
+        if (features.any(::needsVersion2) || Values.number(top["version"]) == 1.0) return top
+        val left = (top["requires"] as? JsonArray)?.filter { Values.string(it) != SKETCH }.orEmpty()
+        val keep = "ext" in top || "params" in top || (top["features"] as JsonArray).any { "label" in (it as JsonObject) }
+        return JsonObject(
+            LinkedHashMap(top).also {
+                if (left.isEmpty()) it.remove("requires") else it["requires"] = JsonArray(left)
+                if (!keep) it["version"] = JsonPrimitive(1)
+            },
+        )
+    }
+
+    /** [top] as a version 2 document that may hold sketches. */
+    internal fun withSketches(top: JsonObject): JsonObject {
+        val isV2 = Values.number(top["version"]) == 2.0
+        // What a version 1 file kept under this name never meant anything.
+        val names = (top["requires"] as? JsonArray)?.takeIf { isV2 }.orEmpty()
+        if (names.any { Values.string(it) == SKETCH }) return top
+        val requires = JsonArray(names + JsonPrimitive(SKETCH))
+        val out = LinkedHashMap<String, JsonElement>()
+        for ((key, value) in top) when (key) {
+            "version" -> {
+                out[key] = JsonPrimitive(2)
+                out["requires"] = requires
+            }
+            "requires" -> Unit
+            else -> out[key] = value
+        }
+        return JsonObject(out)
+    }
+
+    private fun readFeature(index: Int, element: JsonElement, earlier: Map<String, Feature>, isV2: Boolean, sketches: Boolean): Feature {
         val where = "Feature number ${index + 1}"
         val o = element as? JsonObject ?: invalid(null, "$where is not an object")
-        val id = string(o["id"]) ?: invalid(null, "$where has no \"id\"")
+        val id = Values.string(o["id"]) ?: invalid(null, "$where has no \"id\"")
         if (!ID.matches(id)) {
             invalid(id.take(64), "$where has a malformed id; use 1 to 64 letters, digits, '_', '.' or '-'")
         }
         if (id in earlier) invalid(id, "The id \"$id\" is used by more than one feature")
 
-        val f = Fields(id, o, earlier)
-        return when (val type = string(o["type"])) {
-            null -> f.bad("has no \"type\"")
-            "box" -> Box(id, f.size("x"), f.size("y"), f.size("z"))
-            "cylinder" -> Cylinder(id, f.size("r"), f.size("h"), f.segments())
-            "sphere" -> Sphere(id, f.size("r"), f.segments())
-            "extrude" -> Extrude(id, f.polygon(), f.size("h"))
-            "transform" -> Transform(id, f.input(), f.vector("translate"), f.vector("rotate"))
-            "union" -> Combine(id, BooleanOp.UNION, f.inputs())
-            "subtract" -> Combine(id, BooleanOp.SUBTRACT, f.inputs())
-            "intersect" -> Combine(id, BooleanOp.INTERSECT, f.inputs())
+        val f = Fields(id, "Feature \"$id\"", o)
+        val type = f.text("type") ?: f.bad("has no \"type\"")
+        if (isV2 && !sketches && (type == "sketch" || type == "pad")) {
+            f.bad("is a $type, but the file does not list \"sketch\" in \"requires\"")
+        }
+        return when {
+            type == "box" -> Box(id, f.size("x"), f.size("y"), f.size("z"))
+            type == "cylinder" -> Cylinder(id, f.size("r"), f.size("h"), f.count("segments", SEGMENTS))
+            type == "sphere" -> Sphere(id, f.size("r"), f.count("segments", SEGMENTS))
+            type == "extrude" -> Extrude(id, polygon(f), f.size("h"))
+            type == "transform" -> Transform(id, solid(f, f.o["input"] ?: f.bad("has no \"input\""), earlier), vector(f, "translate"), vector(f, "rotate"))
+            type == "union" -> Combine(id, BooleanOp.UNION, inputs(f, earlier))
+            type == "subtract" -> Combine(id, BooleanOp.SUBTRACT, inputs(f, earlier))
+            type == "intersect" -> Combine(id, BooleanOp.INTERSECT, inputs(f, earlier))
+            isV2 && type == "sketch" -> SketchReader(f).read()
+            isV2 && type == "pad" -> pad(f, earlier)
             else -> f.bad("has the unknown type \"$type\"")
         }
     }
 
-    private class Fields(val id: String, val o: JsonObject, val earlier: Set<String>) {
-        fun bad(problem: String): Nothing = invalid(id, "Feature \"$id\" $problem")
-
-        fun size(name: String): Double {
-            val v = finite(o[name], name)
-            if (v <= 0.0) bad("needs \"$name\" to be greater than 0, but it is ${plain(o[name])}")
-            return v
-        }
-
-        fun segments(): Int {
-            val v = finite(o["segments"], "segments")
-            if (v != Math.rint(v) || v < SEGMENTS.first || v > SEGMENTS.last) {
-                bad("needs \"segments\" to be a whole number from 3 to 1024, but it is ${plain(o["segments"])}")
-            }
-            return v.toInt()
-        }
-
-        fun vector(name: String): Vec3 {
-            val a = o[name] as? JsonArray
-            if (a == null || a.size != 3) bad("needs \"$name\" to be a list of 3 numbers")
-            return Vec3(finite(a[0], name), finite(a[1], name), finite(a[2], name))
-        }
-
-        fun input(): String = reference(o["input"] ?: bad("has no \"input\""))
-
-        fun inputs(): List<String> {
-            val a = o["inputs"] as? JsonArray ?: bad("has no \"inputs\" list")
-            if (a.isEmpty()) bad("has an empty \"inputs\" list")
-            val ids = a.map(::reference)
-            ids.groupBy { it }.values.firstOrNull { it.size > 1 }
-                ?.let { bad("uses the input \"${it[0]}\" more than once") }
-            return ids
-        }
-
-        fun polygon(): List<Vec2> {
-            val a = o["points"] as? JsonArray ?: bad("has no \"points\" list")
-            val points = a.mapIndexed { i, p ->
-                if (p !is JsonArray || p.size != 2) bad("needs point ${i + 1} to be a pair of numbers")
-                Vec2(finite(p[0], "points"), finite(p[1], "points"))
-            }
-            Polygons.problem(points)?.let { bad("has a polygon that $it") }
-            return points
-        }
-
-        private fun reference(e: JsonElement): String {
-            val ref = string(e) ?: bad("has an input that is not a feature id")
-            if (ref !in earlier) bad("uses the input \"$ref\", which is not an earlier feature")
-            return ref
-        }
-
-        private fun finite(e: JsonElement?, name: String): Double {
-            if (e == null) bad("has no \"$name\"")
-            val v = number(e) ?: bad("needs \"$name\" to be a number")
-            if (!v.isFinite()) bad("has a value in \"$name\" that is too large")
-            return v
-        }
+    private fun pad(f: Fields, earlier: Map<String, Feature>): Pad {
+        val sketch = reference(f, f.o["sketch"] ?: f.bad("has no \"sketch\""), earlier)
+        if (sketch !is Sketch) f.bad("needs \"sketch\" to name a sketch, but \"${sketch.id}\" is a solid")
+        val h = f.finite("h")
+        val h2 = f.finite("h2", 0.0)
+        if (h < 0) f.bad("needs \"h\" to be 0 or more, but it is ${Values.plain(f.o["h"])}")
+        if (h2 < 0) f.bad("needs \"h2\" to be 0 or more, but it is ${Values.plain(f.o["h2"])}")
+        if (h + h2 <= 0) f.bad("needs a height: \"h\" and \"h2\" are both 0")
+        if (!(h + h2).isFinite()) f.bad("has a height that is too large")
+        return Pad(f.id, sketch.id, h, h2)
     }
 
-    private fun invalid(id: String?, message: String): Nothing =
-        throw CadException(ErrorCode.INVALID, id, message)
-
-    private fun string(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
-
-    /** Null unless [e] is a JSON number. Overflow gives an infinity, which callers reject. */
-    private fun number(e: JsonElement?): Double? {
-        if (e !is JsonPrimitive || e is JsonNull || e.isString || !NUMBER.matches(e.content)) return null
-        return e.content.toDouble()
+    private fun vector(f: Fields, name: String): Vec3 {
+        val a = f.o[name] as? JsonArray
+        if (a == null || a.size != 3) f.bad("needs \"$name\" to be a list of 3 numbers")
+        return Vec3(f.finite(a[0], name), f.finite(a[1], name), f.finite(a[2], name))
     }
 
-    private fun plain(e: JsonElement?): String = e.toString().take(40)
+    private fun inputs(f: Fields, earlier: Map<String, Feature>): List<String> {
+        val a = f.o["inputs"] as? JsonArray ?: f.bad("has no \"inputs\" list")
+        if (a.isEmpty()) f.bad("has an empty \"inputs\" list")
+        val ids = a.map { solid(f, it, earlier) }
+        ids.groupBy { it }.values.firstOrNull { it.size > 1 }?.let { f.bad("uses the input \"${it[0]}\" more than once") }
+        return ids
+    }
+
+    private fun solid(f: Fields, e: JsonElement, earlier: Map<String, Feature>): String {
+        val input = reference(f, e, earlier)
+        if (!input.isSolid) f.bad("uses the sketch \"${input.id}\" where it needs a solid")
+        return input.id
+    }
+
+    private fun reference(f: Fields, e: JsonElement, earlier: Map<String, Feature>): Feature {
+        val ref = Values.string(e) ?: f.bad("has an input that is not a feature id")
+        return earlier[ref] ?: f.bad("uses the input \"$ref\", which is not an earlier feature")
+    }
+
+    private fun polygon(f: Fields): List<Vec2> {
+        val a = f.o["points"] as? JsonArray ?: f.bad("has no \"points\" list")
+        val points = a.mapIndexed { i, p ->
+            if (p !is JsonArray || p.size != 2) f.bad("needs point ${i + 1} to be a pair of numbers")
+            Vec2(f.finite(p[0], "points"), f.finite(p[1], "points"))
+        }
+        Polygons.problem(points)?.let { f.bad("has a polygon that $it") }
+        return points
+    }
+
+    private fun invalid(id: String?, message: String): Nothing = throw CadException(ErrorCode.INVALID, id, message)
 }

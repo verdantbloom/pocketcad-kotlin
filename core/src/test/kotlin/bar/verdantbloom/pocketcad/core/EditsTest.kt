@@ -40,10 +40,11 @@ class EditsTest {
             val added = Edits.add(d, type)
             d = added.document
             assertEquals(type, d.feature(added.id)!!.type)
-            assertEquals(added.id, d.root, "a new feature is what is shown")
+            if (type != FeatureType.SKETCH) assertEquals(added.id, d.root, "a new solid is what is shown")
         }
         assertEquals(
-            listOf("box1", "box2", "cylinder1", "sphere1", "extrude1", "transform1", "union1", "subtract1", "intersect1"), d.ids(),
+            listOf("box1", "box2", "cylinder1", "sphere1", "extrude1", "transform1", "union1", "subtract1", "intersect1", "sketch1", "pad1"),
+            d.ids(),
         )
         assertEquals(d, DocumentReader.read(d.toJson()))
     }
@@ -81,7 +82,7 @@ class EditsTest {
             assertEquals(7.0, back.feature(f.id)!!.numbers.first { it.key == n.key }.value)
             count++
         }
-        assertEquals(3 + 3 + 3 + 2 + 1 + 6, count)
+        assertEquals(3 + 3 + 3 + 2 + 1 + 6 + 1 + 2, count)
     }
 
     @Test fun quantitiesAgreeWithTheReader() {

@@ -55,6 +55,9 @@
     <string name="type_union">Union</string>
     <string name="type_subtract">Subtract</string>
     <string name="type_intersect">Intersect</string>
+    <string name="type_sketch">Sketch</string>
+    <string name="type_pad">Pad</string>
+    <string name="about_pad">Raise a sketch to a height</string>
     <string name="about_extrude">Raise an outline to a height</string>
     <string name="about_union">Join solids</string>
     <string name="about_subtract">Cut solids out of the first one</string>
@@ -64,6 +67,8 @@
     <string name="size_z">Size Z</string>
     <string name="radius">Radius</string>
     <string name="height">Height</string>
+    <string name="height_below">Below</string>
+    <string name="plane_offset">Offset</string>
     <string name="segments">Segments</string>
     <string name="move_x">Move X</string>
     <string name="move_y">Move Y</string>

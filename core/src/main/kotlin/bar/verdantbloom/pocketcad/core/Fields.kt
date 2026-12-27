@@ -5,12 +5,13 @@ import kotlin.math.abs
 
 /** What a number in a feature means, and so which values it may have. */
 enum class Quantity(val step: Int) {
-    LENGTH(1), POSITION(1), ANGLE(15), COUNT(1);
+    LENGTH(1), EXTENT(1), POSITION(1), ANGLE(15), COUNT(1);
 
     /** What is wrong with [value], phrased to follow the name of the field, or null when it is allowed. */
     fun problem(value: Double): String? = when {
         !value.isFinite() -> "is too large"
         this == LENGTH && value <= 0 -> "must be greater than 0"
+        this == EXTENT && value < 0 -> "must be 0 or more"
         this == COUNT && (value != Math.rint(value) || value.toInt() !in DocumentReader.SEGMENTS) ->
             "must be a whole number from ${DocumentReader.SEGMENTS.first} to ${DocumentReader.SEGMENTS.last}"
         else -> null
@@ -31,6 +32,12 @@ val Feature.numbers: List<NumberField>
         is Extrude -> listOf(length("h", h))
         is Transform -> vector("translate", Quantity.POSITION, translate) + vector("rotate", Quantity.ANGLE, rotate)
         is Combine -> emptyList()
+        is Sketch -> listOf(NumberField(NumberKey("offset"), Quantity.POSITION, offset))
+        // Either height may be 0, but not both.
+        is Pad -> listOf(
+            NumberField(NumberKey("h"), if (h2 > 0) Quantity.EXTENT else Quantity.LENGTH, h),
+            NumberField(NumberKey("h2"), if (h > 0) Quantity.EXTENT else Quantity.LENGTH, h2),
+        )
     }
 
 private fun length(field: String, value: Double) = NumberField(NumberKey(field), Quantity.LENGTH, value)

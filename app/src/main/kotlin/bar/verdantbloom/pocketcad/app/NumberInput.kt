@@ -59,6 +59,8 @@ private val NumberField.label
         "z" -> R.string.size_z
         "r" -> R.string.radius
         "h" -> R.string.height
+        "h2" -> R.string.height_below
+        "offset" -> R.string.plane_offset
         "segments" -> R.string.segments
         "translate" -> listOf(R.string.move_x, R.string.move_y, R.string.move_z)[key.index!!]
         else -> listOf(R.string.turn_x, R.string.turn_y, R.string.turn_z)[key.index!!]
@@ -92,7 +94,7 @@ fun NumberRow(model: ModelViewModel, f: Feature, n: NumberField, last: Boolean) 
             NumberInput(
                 text, label, Modifier.weight(1f).padding(horizontal = 4.dp),
                 unit = when (n.quantity) {
-                    Quantity.LENGTH, Quantity.POSITION -> stringResource(R.string.mm)
+                    Quantity.LENGTH, Quantity.EXTENT, Quantity.POSITION -> stringResource(R.string.mm)
                     Quantity.ANGLE -> stringResource(R.string.degrees)
                     Quantity.COUNT -> ""
                 },

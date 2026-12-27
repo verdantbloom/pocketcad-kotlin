@@ -2,6 +2,8 @@ package bar.verdantbloom.pocketcad.core
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -53,13 +55,17 @@ class Editor(document: Document, private val maxSteps: Int = 200) {
     }
 }
 
-/** The work in progress as it is kept between runs of the app: the document, its file, and whether it was saved. */
-class Session(val document: Document, val file: String?, val changed: Boolean) {
+/**
+ * The work in progress as it is kept between runs of the app: the document, its file, whether it was saved, and the
+ * [sketch] that was open for drawing.
+ */
+class Session(val document: Document, val file: String?, val changed: Boolean, val sketch: OpenSketch? = null) {
     fun write(): String = JsonObject(
         buildMap {
             if (file != null) put("file", JsonPrimitive(file))
             put("changed", JsonPrimitive(changed))
             put("document", document.source)
+            sketch?.let { put("sketch", it.write()) }
         },
     ).toString()
 
@@ -75,6 +81,28 @@ class Session(val document: Document, val file: String?, val changed: Boolean) {
                 DocumentReader.read(document),
                 (o["file"] as? JsonPrimitive)?.contentOrNull,
                 (o["changed"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                OpenSketch.read(o["sketch"]),
+            )
+        }
+    }
+}
+
+/** What someone was doing in a sketch: which one, with which tool, and the points placed for a curve that is not finished. */
+data class OpenSketch(val id: String, val tool: String, val construction: Boolean, val placed: List<String>) {
+    internal fun write() = JsonObject(
+        mapOf(
+            "id" to JsonPrimitive(id), "tool" to JsonPrimitive(tool), "construction" to JsonPrimitive(construction),
+            "placed" to JsonArray(placed.map(::JsonPrimitive)),
+        ),
+    )
+
+    internal companion object {
+        /** Only a convenience, so anything unexpected is no error. */
+        fun read(e: JsonElement?): OpenSketch? {
+            val o = e as? JsonObject ?: return null
+            return OpenSketch(
+                Values.string(o["id"]) ?: return null, Values.string(o["tool"]).orEmpty(), Values.flag(o["construction"]) ?: false,
+                (o["placed"] as? JsonArray).orEmpty().mapNotNull(Values::string),
             )
         }
     }

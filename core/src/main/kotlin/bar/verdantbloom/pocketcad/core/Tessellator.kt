@@ -19,6 +19,46 @@ object Tessellator {
         return prism(p, f.h, Polygons.triangulate(p))
     }
 
+    /** Stands [regions] of a sketch on its plane, from [Pad.h2] below it to [Pad.h] above. Null if the height is lost in rounding. */
+    fun pad(f: Pad, sketch: Sketch, regions: List<Region>): Mesh? {
+        val levels = doubleArrayOf(sketch.offset - f.h2, sketch.offset + f.h)
+        if (!(levels[1] > levels[0])) return null
+        val loops = regions.flatMap { r -> listOf(r.outline) + r.holes }
+        val n = loops.sumOf { it.size }
+        val positions = DoubleArray(n * 6)
+        loops.flatten().forEachIndexed { i, p ->
+            for (level in 0..1) {
+                val at = sketch.plane.place(p.x, p.y, levels[level])
+                positions[(i + level * n) * 3] = at.x
+                positions[(i + level * n) * 3 + 1] = at.y
+                positions[(i + level * n) * 3 + 2] = at.z
+            }
+        }
+        val caps = regions.map { Polygons.triangulate(it.outline, it.holes) }
+        val t = Triangles(2 * caps.sumOf { it.size / 3 } + 2 * n)
+        var from = 0
+        for ((r, cap) in regions.zip(caps)) {
+            for (i in cap.indices step 3) {
+                val a = from + cap[i]
+                val b = from + cap[i + 1]
+                val c = from + cap[i + 2]
+                t.add(c, b, a)
+                t.add(a + n, b + n, c + n)
+            }
+            for ((k, loop) in (listOf(r.outline) + r.holes).withIndex()) {
+                for (i in loop.indices) {
+                    // The solid is to the left of an outline, and to the right of a hole.
+                    val a = from + if (k == 0) i else (i + 1) % loop.size
+                    val b = from + if (k == 0) (i + 1) % loop.size else i
+                    t.add(a, b, b + n)
+                    t.add(a, b + n, a + n)
+                }
+                from += loop.size
+            }
+        }
+        return Mesh(positions, t.array)
+    }
+
     fun sphere(f: Sphere): Mesh {
         val n = f.segments
         val bands = (n + 1) / 2

@@ -45,34 +45,106 @@ object Polygons {
      * Ear clipping of a counter-clockwise simple polygon into n - 2 triangles. Points in the middle
      * of a straight edge are kept, because the side walls use them too.
      */
-    fun triangulate(p: List<Vec2>): IntArray {
-        val left = p.indices.toMutableList()
-        val out = ArrayList<Int>((p.size - 2) * 3)
-        while (left.size > 3) {
-            val ear = left.indices.firstOrNull { isEar(p, left, it) }
-                ?: error("no ear found; the polygon is not simple")
-            out += left[(ear + left.size - 1) % left.size]
-            out += left[ear]
-            out += left[(ear + 1) % left.size]
-            left.removeAt(ear)
+    fun triangulate(p: List<Vec2>): IntArray = clip(p, p.indices.toList())
+
+    /**
+     * Triangles of an outline with holes, all counter-clockwise and nowhere touching. The corners are numbered in
+     * order, first the outline, then hole after hole.
+     */
+    fun triangulate(outline: List<Vec2>, holes: List<List<Vec2>>): IntArray {
+        if (holes.isEmpty()) return triangulate(outline)
+        val p = outline + holes.flatten()
+        var ring = outline.indices.toList()
+        var from = outline.size
+        val open = holes.map { h -> (from until from + h.size).toList().also { from += h.size } }
+            .sortedByDescending { h -> h.maxOf { p[it].x } }.toMutableList()
+        // Each hole is joined to the ring by a cut there and back. From the hole that reaches furthest right, a corner
+        // of the ring is always in sight, because no other open hole can be in the way.
+        while (open.isNotEmpty()) {
+            val hole = open.removeAt(0)
+            val h = hole.indices.maxBy { p[hole[it]].x }
+            val start = p[hole[h]]
+            val walls = (open + listOf(ring, hole)).flatMap { r -> r.indices.map { r[it] to r[(it + 1) % r.size] } }
+            val r = ring.indices.sortedBy { start.distanceTo(p[ring[it]]) }.first { i -> opensTo(p, ring, i, start) && inSight(p, hole[h], ring[i], walls) }
+            // Holes run clockwise, so that the ring keeps the solid on its left.
+            val around = List(hole.size + 1) { hole[(h - it).mod(hole.size)] }
+            ring = ring.subList(0, r + 1) + around + ring.subList(r, ring.size)
         }
-        out += left
-        return out.toIntArray()
+        return clip(p, ring)
     }
 
-    private fun isEar(p: List<Vec2>, left: List<Int>, i: Int): Boolean {
-        val ia = left[(i + left.size - 1) % left.size]
-        val ib = left[i]
-        val ic = left[(i + 1) % left.size]
+    /** Is [q] on the inner side of corner [i] of the ring? A corner that a cut ends at appears more than once. */
+    private fun opensTo(p: List<Vec2>, ring: List<Int>, i: Int, q: Vec2): Boolean {
+        val a = p[ring[(i + ring.size - 1) % ring.size]]
+        val b = p[ring[i]]
+        val c = p[ring[(i + 1) % ring.size]]
+        val before = orient(a, b, q) > 0
+        val after = orient(b, c, q) > 0
+        return if (orient(a, b, c) > 0) before && after else before || after
+    }
+
+    private fun inSight(p: List<Vec2>, from: Int, to: Int, walls: List<Pair<Int, Int>>): Boolean = walls.none { (a, b) ->
+        when {
+            a == from || a == to -> b != from && b != to && onSegment(p[from], p[to], p[b]) || b == from || b == to
+            b == from || b == to -> onSegment(p[from], p[to], p[a])
+            else -> touch(p[from], p[to], p[a], p[b])
+        }
+    }
+
+    private fun onSegment(a: Vec2, b: Vec2, q: Vec2) = orient(a, b, q) == 0 && between(a, q, b)
+
+    /** [ring] goes around the area counter-clockwise and may pass a corner again after a cut. */
+    private fun clip(p: List<Vec2>, ring: List<Int>): IntArray {
+        val n = ring.size
+        val next = IntArray(n) { (it + 1) % n }
+        val before = IntArray(n) { (it + n - 1) % n }
+        val out = IntArray((n - 2) * 3)
+        // Only a corner that turns inwards can lie in the way of an ear. Clipping never makes a new one.
+        val inwards = (0 until n).filterTo(ArrayList()) { orient(p[ring[before[it]]], p[ring[it]], p[ring[next[it]]]) <= 0 }
+        val gone = BooleanArray(n)
+        var at = 0
+        var left = n
+        var tried = 0
+        var size = 0
+        while (left > 3) {
+            val a = before[at]
+            val c = next[at]
+            if (isEar(p, ring[a], ring[at], ring[c], ring, inwards, gone)) {
+                out[size++] = ring[a]
+                out[size++] = ring[at]
+                out[size++] = ring[c]
+                gone[at] = true
+                next[a] = c
+                before[c] = a
+                left--
+                tried = 0
+                inwards.removeAll { gone[it] || (it == a || it == c) && orient(p[ring[before[it]]], p[ring[it]], p[ring[next[it]]]) > 0 }
+                // Skipping one gives rounder triangles than a fan from one corner.
+                at = next[c]
+            } else {
+                check(++tried <= left) { "no ear found; the polygon is not simple" }
+                at = c
+            }
+        }
+        out[size++] = ring[before[at]]
+        out[size++] = ring[at]
+        out[size] = ring[next[at]]
+        return out
+    }
+
+    private fun isEar(p: List<Vec2>, ia: Int, ib: Int, ic: Int, ring: List<Int>, inwards: List<Int>, gone: BooleanArray): Boolean {
         val a = p[ia]
         val b = p[ib]
         val c = p[ic]
         if (orient(a, b, c) <= 0) return false
-        val x = min(a.x, min(b.x, c.x))..max(a.x, max(b.x, c.x))
-        val y = min(a.y, min(b.y, c.y))..max(a.y, max(b.y, c.y))
-        return left.none { k ->
+        val left = min(a.x, min(b.x, c.x))
+        val right = max(a.x, max(b.x, c.x))
+        val low = min(a.y, min(b.y, c.y))
+        val high = max(a.y, max(b.y, c.y))
+        return inwards.none { i ->
+            val k = ring[i]
             val q = p[k]
-            k != ia && k != ib && k != ic && q.x in x && q.y in y &&
+            !gone[i] && k != ia && k != ib && k != ic && q.x in left..right && q.y in low..high &&
                 orient(a, b, q) >= 0 && orient(b, c, q) >= 0 && orient(c, a, q) >= 0
         }
     }
