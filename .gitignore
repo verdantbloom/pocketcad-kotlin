@@ -1,11 +1,11 @@
-node_modules/
-dist/
-target/
 build/
 .gradle/
-.build/
 .kotlin/
+.cxx/
 local.properties
-__pycache__/
+native/third_party/
 *.apk
+*.hprof
+.idea/
+__pycache__/
 .DS_Store
