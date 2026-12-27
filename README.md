@@ -29,7 +29,8 @@ expressions and STEP.
 - Select one or more things to see the constraints that fit them. All 17 types of the format are there. Sizes are typed
   as numbers, or only measured.
 - The app shows how many degrees of freedom are left, which constraints repeat others, and which ones are in the way of
-  a change that is impossible. An impossible change is not made.
+  a change that is impossible. An impossible change is not made. This is written below the drawing, never over it.
+- **Fit** leaves room for the dimensions as well, and texts are placed so that they do not cover each other.
 - **Done** asks what the sketch becomes: a pad, a pad joined to the result, or a pocket cut out of it. A pocket is a pad
   and a subtract in the file. Changing the sketch later rebuilds the solid.
 - A document without sketches is still written as version 1.

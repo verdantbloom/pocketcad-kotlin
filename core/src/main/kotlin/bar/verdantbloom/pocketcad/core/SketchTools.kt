@@ -186,12 +186,18 @@ data class SketchView(val center: Vec2 = Vec2(0.0, 0.0), val scale: Double = 0.1
     )
 
     companion object {
-        /** Shows all of [sketch], and of [solid] seen from its plane, with some room around. */
-        fun fit(sketch: Sketch, solid: Bounds?, width: Int, height: Int): SketchView {
+        /** What has to be in sight: the drawing, the solid and the origin. */
+        internal fun shown(sketch: Sketch, solid: Bounds?): List<Vec2> {
             val index = SketchIndex(sketch)
             val p = sketch.entities.flatMapTo(ArrayList()) { Profiles.points(it, index) }
             if (solid != null) for (corner in listOf(solid.min, solid.max)) p += sketch.plane.flatten(corner)
             p += Vec2(0.0, 0.0)
+            return p
+        }
+
+        /** Shows all of [sketch], and of [solid] seen from its plane, with some room around. */
+        fun fit(sketch: Sketch, solid: Bounds?, width: Int, height: Int): SketchView {
+            val p = shown(sketch, solid)
             val left = p.minOf { it.x }
             val right = p.maxOf { it.x }
             val low = p.minOf { it.y }

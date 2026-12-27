@@ -6,15 +6,15 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +39,7 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -65,13 +67,14 @@ import bar.verdantbloom.pocketcad.core.PointEntity
 import bar.verdantbloom.pocketcad.core.Profiles
 import bar.verdantbloom.pocketcad.core.Sketch
 import bar.verdantbloom.pocketcad.core.SketchIndex
+import bar.verdantbloom.pocketcad.core.SketchLabel
+import bar.verdantbloom.pocketcad.core.SketchLabels
 import bar.verdantbloom.pocketcad.core.SketchView
 import bar.verdantbloom.pocketcad.core.Snap
 import bar.verdantbloom.pocketcad.core.Spot
 import bar.verdantbloom.pocketcad.core.ValueRule
 import bar.verdantbloom.pocketcad.core.Vec2
 import bar.verdantbloom.pocketcad.core.distanceTo
-import bar.verdantbloom.pocketcad.core.labelSpot
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -94,116 +97,116 @@ private class Aim(val snap: Snap?, val at: Vec2, val point: String? = null) {
 
 /** The drawing itself, over the 3D view. Everything here is seen straight from the front of the sketch plane. */
 @Composable
-fun SketchCanvas(model: ModelViewModel, state: ModelState, s: Sketching, clear: Modifier) {
+fun SketchCanvas(model: ModelViewModel, state: ModelState, s: Sketching) {
     val stored = state.document.feature(s.id) as? Sketch ?: return
     val sketch = s.preview ?: stored
     var size by remember { mutableStateOf(IntSize.Zero) }
     var aim by remember { mutableStateOf<Aim?>(null) }
+    val measurer = rememberTextMeasurer(64)
+    val density = LocalDensity.current
     LaunchedEffect(size, model.sketchView == null, state.opening) {
         if (size != IntSize.Zero && model.sketchView == null) {
-            model.sketchView = SketchView.fit(stored, model.state.value.mesh?.takeIf { !it.isEmpty }?.bounds, size.width, size.height)
+            model.sketchView = labelsOf(stored, measurer, density)
+                .fit(stored, model.state.value.mesh?.takeIf { !it.isEmpty }?.bounds, size.width, size.height)
         }
     }
     val view = model.sketchView ?: SketchView()
-    val now by rememberUpdatedState(s to sketch)
-    val measurer = rememberTextMeasurer(64)
+    val labels = remember(sketch, view.scale, measurer, density) { labelsOf(sketch, measurer, density).place(sketch, view.scale) }
+    val now by rememberUpdatedState(Triple(s, sketch, labels))
     val look = Look(MaterialTheme.colorScheme, measurer)
     val description = stringResource(R.string.drawing_description)
 
-    Box(Modifier.fillMaxSize()) {
-        Canvas(
-            Modifier.fillMaxSize().onSizeChanged { size = it }.semantics { contentDescription = description }.pointerInput(model) {
-                val reach = REACH.toPx()
-                fun view() = model.sketchView ?: SketchView()
-                fun at(p: Offset) = view().toSketch(p.x.toDouble(), p.y.toDouble(), size.width, size.height)
-                fun step() = Picking.gridStep(6.dp.toPx() * view().scale)
-                fun snap(p: Offset, reach: Float): Snap {
-                    val (state, sketch) = now
-                    // The places of a curve in progress are not in the document yet.
-                    val close = state.placed.dropLast(1).firstOrNull { it is Spot.At && it.on(sketch)!!.distanceTo(at(p)) <= reach * view().scale }
-                    if (close != null && state.tool == Tool.LINE) return Snap(close, close.on(sketch)!!, null)
-                    return Picking.snap(sketch, at(p), reach * view().scale, step(), state.placed.lastOrNull(), state.tool == Tool.LINE)
-                }
+    Canvas(
+        Modifier.fillMaxSize().onSizeChanged { size = it }.semantics { contentDescription = description }.pointerInput(model) {
+            val reach = REACH.toPx()
+            fun view() = model.sketchView ?: SketchView()
+            fun at(p: Offset) = view().toSketch(p.x.toDouble(), p.y.toDouble(), size.width, size.height)
+            fun step() = Picking.gridStep(6.dp.toPx() * view().scale)
+            fun snap(p: Offset, reach: Float): Snap {
+                val (state, sketch) = now
+                // The places of a curve in progress are not in the document yet.
+                val close = state.placed.dropLast(1).firstOrNull { it is Spot.At && it.on(sketch)!!.distanceTo(at(p)) <= reach * view().scale }
+                if (close != null && state.tool == Tool.LINE) return Snap(close, close.on(sketch)!!, null)
+                return Picking.snap(sketch, at(p), reach * view().scale, step(), state.placed.lastOrNull(), state.tool == Tool.LINE)
+            }
 
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    val begin = down.position
-                    val drawing = now.first.tool != Tool.SELECT
-                    var mode = Mode.TAP
-                    var last = begin
-                    var grabbed: String? = null
-                    try {
-                        while (true) {
-                            val event = if (mode == Mode.TAP && drawing) withTimeoutOrNull(HOLD) { awaitPointerEvent() } else awaitPointerEvent()
-                            if (event == null) {
-                                mode = Mode.AIM
-                                aim = lift(last).let { p -> Aim(snap(p, reach / 2), at(p)) }
-                                continue
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                down.consume()
+                val begin = down.position
+                val drawing = now.first.tool != Tool.SELECT
+                var mode = Mode.TAP
+                var last = begin
+                var grabbed: String? = null
+                try {
+                    while (true) {
+                        val event = if (mode == Mode.TAP && drawing) withTimeoutOrNull(HOLD) { awaitPointerEvent() } else awaitPointerEvent()
+                        if (event == null) {
+                            mode = Mode.AIM
+                            aim = lift(last).let { p -> Aim(snap(p, reach / 2), at(p)) }
+                            continue
+                        }
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 2 && mode != Mode.VIEW) {
+                            // A second finger always means the view.
+                            if (mode == Mode.DRAG) model.cancelDrag()
+                            mode = Mode.VIEW
+                            aim = null
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes[0]
+                        when (mode) {
+                            Mode.VIEW -> {
+                                val middle = event.calculateCentroid()
+                                if (middle != Offset.Unspecified) {
+                                    val pan = event.calculatePan()
+                                    model.sketchView = view().pan(pan.x.toDouble(), pan.y.toDouble())
+                                        .zoom(event.calculateZoom().toDouble(), middle.x.toDouble(), middle.y.toDouble(), size.width, size.height)
+                                }
                             }
-                            val pressed = event.changes.count { it.pressed }
-                            if (pressed >= 2 && mode != Mode.VIEW) {
-                                // A second finger always means the view.
-                                if (mode == Mode.DRAG) model.cancelDrag()
-                                mode = Mode.VIEW
-                                aim = null
+                            Mode.TAP -> if ((change.position - begin).getDistance() > viewConfiguration.touchSlop) {
+                                if (drawing) {
+                                    mode = Mode.AIM
+                                } else {
+                                    grabbed = Picking.nearest(now.second, at(begin), reach * view().scale)?.id
+                                    mode = if (grabbed != null && model.startDrag(grabbed)) Mode.DRAG else if (grabbed != null) Mode.NOTHING else Mode.VIEW
+                                }
                             }
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes[0]
+                            else -> Unit
+                        }
+                        last = change.position
+                        if (mode == Mode.AIM) aim = lift(last).let { p -> Aim(snap(p, reach / 2), at(p)) }
+                        if (mode == Mode.DRAG && change.positionChanged()) aim = follow(model, now.second, grabbed!!, at(begin), at(last), step())
+                        event.changes.forEach { it.consume() }
+                        if (pressed == 0) {
+                            if (!change.changedToUp() && mode == Mode.TAP && change.isConsumed.not()) break
                             when (mode) {
-                                Mode.VIEW -> {
-                                    val middle = event.calculateCentroid()
-                                    if (middle != Offset.Unspecified) {
-                                        val pan = event.calculatePan()
-                                        model.sketchView = view().pan(pan.x.toDouble(), pan.y.toDouble())
-                                            .zoom(event.calculateZoom().toDouble(), middle.x.toDouble(), middle.y.toDouble(), size.width, size.height)
-                                    }
-                                }
-                                Mode.TAP -> if ((change.position - begin).getDistance() > viewConfiguration.touchSlop) {
-                                    if (drawing) {
-                                        mode = Mode.AIM
-                                    } else {
-                                        grabbed = Picking.nearest(now.second, at(begin), reach * view().scale)?.id
-                                        mode = if (grabbed != null && model.startDrag(grabbed)) Mode.DRAG else if (grabbed != null) Mode.NOTHING else Mode.VIEW
-                                    }
-                                }
+                                Mode.TAP -> if (drawing) model.place(snap(last, reach)) else select(model, now.second, now.third, now.first, last, view(), size, reach, at(last))
+                                Mode.AIM -> aim?.snap?.let(model::place)
+                                Mode.DRAG -> model.endDrag()
                                 else -> Unit
                             }
-                            last = change.position
-                            if (mode == Mode.AIM) aim = lift(last).let { p -> Aim(snap(p, reach / 2), at(p)) }
-                            if (mode == Mode.DRAG && change.positionChanged()) aim = follow(model, now.second, grabbed!!, at(begin), at(last), step())
-                            event.changes.forEach { it.consume() }
-                            if (pressed == 0) {
-                                if (!change.changedToUp() && mode == Mode.TAP && change.isConsumed.not()) break
-                                when (mode) {
-                                    Mode.TAP -> if (drawing) model.place(snap(last, reach)) else select(model, now.second, now.first, last, view(), size, reach, at(last))
-                                    Mode.AIM -> aim?.snap?.let(model::place)
-                                    Mode.DRAG -> model.endDrag()
-                                    else -> Unit
-                                }
-                                mode = Mode.NOTHING
-                                break
-                            }
+                            mode = Mode.NOTHING
+                            break
                         }
-                    } finally {
-                        aim = null
-                        // The gesture was taken away, such as by the system's back swipe.
-                        if (mode == Mode.DRAG) model.cancelDrag()
                     }
+                } finally {
+                    aim = null
+                    // The gesture was taken away, such as by the system's back swipe.
+                    if (mode == Mode.DRAG) model.cancelDrag()
                 }
-            },
-        ) {
-            val drawing = Drawing(this, sketch, s, view, look)
-            drawing.grid()
-            drawing.all(aim)
-            aim?.let { drawing.loupe(it) }
-        }
-        Status(state, s, stored, clear)
+            }
+        },
+    ) {
+        val drawing = Drawing(this, sketch, s, view, labels, look)
+        drawing.grid()
+        drawing.all(aim)
+        aim?.let { drawing.loupe(it) }
     }
 }
 
 private enum class Mode { TAP, AIM, DRAG, VIEW, NOTHING }
 
-private fun androidx.compose.ui.unit.Density.lift(p: Offset) = Offset(p.x, p.y - AIM_ABOVE.toPx())
+private fun Density.lift(p: Offset) = Offset(p.x, p.y - AIM_ABOVE.toPx())
 
 /** Moves what was [grabbed] along with the finger, from corner to corner of the grid. */
 private fun follow(model: ModelViewModel, sketch: Sketch, grabbed: String, from: Vec2, to: Vec2, step: Double): Aim {
@@ -227,11 +230,14 @@ private fun follow(model: ModelViewModel, sketch: Sketch, grabbed: String, from:
     }
 }
 
-private fun select(model: ModelViewModel, sketch: Sketch, s: Sketching, finger: Offset, view: SketchView, size: IntSize, reach: Float, at: Vec2) {
+private fun select(
+    model: ModelViewModel, sketch: Sketch, labels: List<SketchLabel>, s: Sketching, finger: Offset, view: SketchView, size: IntSize, reach: Float, at: Vec2,
+) {
     val hit = Picking.nearest(sketch, at, reach * view.scale)
     if (hit is PointEntity) return model.pick(hit.id)
-    val labels = Labels(sketch, view, size.width.toFloat(), size.height.toFloat(), reach / 22f)
-    val label = labels.all.minByOrNull { (it.at - finger).getDistance() }?.takeIf { (it.at - finger).getDistance() < reach * 0.8f }
+    val origin = view.toScreen(Vec2(0.0, 0.0), size.width, size.height)
+    val touched = Vec2(finger.x - origin.x, finger.y - origin.y)
+    val label = labels.minByOrNull { it.at.distanceTo(touched) }?.takeIf { it.at.distanceTo(touched) < reach * 0.8 }
     when {
         label != null -> if (listOf(label.constraint.id) == s.picked) model.pick(null) else model.pickConstraint(label.constraint.id)
         hit != null -> model.pick(hit.id)
@@ -239,16 +245,14 @@ private fun select(model: ModelViewModel, sketch: Sketch, s: Sketching, finger: 
     }
 }
 
-/** How free the drawing still is, and what is wrong with it. */
+/** How free the drawing still is, and what is wrong with it. It has a place of its own, so that it never hides the drawing. */
 @Composable
-private fun Status(state: ModelState, s: Sketching, sketch: Sketch, modifier: Modifier) {
+fun SketchStatus(state: ModelState, s: Sketching, modifier: Modifier) {
+    val sketch = state.document.feature(s.id) as? Sketch ?: return
     val scheme = MaterialTheme.colorScheme
     val refusal = state.refusal?.message
-    Card(
-        modifier.widthIn(max = 480.dp),
-        colors = CardDefaults.cardColors(if (refusal != null) scheme.errorContainer else scheme.surface.copy(alpha = 0.85f)),
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+    Surface(Modifier.fillMaxWidth(), color = if (refusal != null) scheme.errorContainer else scheme.surface) {
+        Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
             Text(freedomText(sketch, s.freedom), style = MaterialTheme.typography.titleSmall, color = if (isFixed(s.freedom) && sketch.entities.size > 1) fixedColor(scheme) else Color.Unspecified)
             if (refusal != null) {
                 Text(stringResource(R.string.nothing_changed, refusal.removeSuffix(".")), Modifier.hiddenInPicture(), style = MaterialTheme.typography.bodySmall)
@@ -316,73 +320,38 @@ fun sizeOf(k: Constraint, index: SketchIndex): String? {
     return NumberText.of(Math.rint(v * 1000) / 1000 + 0.0) + if (type == ConstraintType.ANGLE) "°" else ""
 }
 
-/** Where the constraints are written on the screen. Drawing and tapping both go by this. */
-private class Labels(sketch: Sketch, view: SketchView, val width: Float, val height: Float, dp: Float) {
-    class Label(val constraint: Constraint, val at: Offset, val text: String, val line: Pair<Offset, Offset>?, val ends: List<Offset>)
+/** What is written at a constraint in the drawing. */
+private fun writtenAt(k: Constraint, index: SketchIndex): String {
+    val type = k.type ?: return ""
+    val text = sizeOf(k, index).let { if (it == null) sign(type) else if (type == ConstraintType.RADIUS || type == ConstraintType.DIAMETER) sign(type) + it else it }
+    return if (k.driving) text else "($text)"
+}
 
-    private val index = SketchIndex(sketch)
-    val all: List<Label>
+private val LABEL_STYLE = TextStyle(fontSize = 13.sp)
 
-    init {
-        fun screen(p: Vec2) = view.toScreen(p, width.toInt(), height.toInt()).let { Offset(it.x.toFloat(), it.y.toFloat()) }
-        val points = sketch.entities.filterIsInstance<PointEntity>().map { screen(it.at) }
-        val middle = if (points.isEmpty()) Offset.Zero else Offset(points.map { it.x }.average().toFloat(), points.map { it.y }.average().toFloat())
-        val taken = HashMap<Any, Int>()
-        all = sketch.constraints.mapNotNull { k ->
-            val type = k.type ?: return@mapNotNull null
-            val size = sizeOf(k, index)
-            val two = k.refs.mapNotNull { (index[it] as? PointEntity)?.at }
-            if (size != null && two.size == 2) {
-                // A dimension line outside the shape, with the size in its middle.
-                val a = screen(two[0])
-                val b = screen(two[1])
-                val c = (a + b) / 2f
-                val normal = when (type) {
-                    ConstraintType.DISTANCE_X -> Offset(0f, if (c.y >= middle.y) 1f else -1f)
-                    ConstraintType.DISTANCE_Y -> Offset(if (c.x >= middle.x) 1f else -1f, 0f)
-                    else -> {
-                        val d = b - a
-                        val n = Offset(-d.y, d.x) / maxOf(d.getDistance(), 1f)
-                        val away = c - middle
-                        if (n.x * away.x + n.y * away.y >= 0) n else -n
-                    }
-                }
-                val n = taken.merge(k.refs.toSet(), 1, Int::plus)!!
-                val gap = 26 * dp * n
-                val from = when (type) {
-                    ConstraintType.DISTANCE_X -> Offset(a.x, if (normal.y > 0) maxOf(a.y, b.y) else minOf(a.y, b.y)) + normal * gap
-                    ConstraintType.DISTANCE_Y -> Offset(if (normal.x > 0) maxOf(a.x, b.x) else minOf(a.x, b.x), a.y) + normal * gap
-                    else -> a + normal * gap
-                }
-                val to = when (type) {
-                    ConstraintType.DISTANCE_X -> Offset(b.x, from.y)
-                    ConstraintType.DISTANCE_Y -> Offset(from.x, b.y)
-                    else -> b + normal * gap
-                }
-                return@mapNotNull Label(k, (from + to) / 2f, size, from to to, listOf(a, b))
-            }
-            val spot = labelSpot(index, k)?.let(::screen) ?: return@mapNotNull null
-            val n = taken.merge("${(spot.x / 8).toInt()} ${(spot.y / 8).toInt()}", 1, Int::plus)!!
-            Label(k, spot + Offset((4 + 16 * n) * dp, 14 * dp), size?.let { sign(type) + it } ?: sign(type), null, emptyList())
-        }
+/** Where the constraints of [sketch] are written. Drawing, tapping and fitting all go by this. */
+internal fun labelsOf(sketch: Sketch, measurer: TextMeasurer, density: Density): SketchLabels {
+    val index = SketchIndex(sketch)
+    return SketchLabels(density.density.toDouble()) { k ->
+        measurer.measure(writtenAt(k, index), LABEL_STYLE, density = density).size.let { Vec2(it.width.toDouble(), it.height.toDouble()) }
     }
+}
 
-    private fun sign(type: ConstraintType) = when (type) {
-        ConstraintType.COINCIDENT -> "⊙"
-        ConstraintType.POINT_ON -> "∈"
-        ConstraintType.HORIZONTAL -> "H"
-        ConstraintType.VERTICAL -> "V"
-        ConstraintType.PARALLEL -> "∥"
-        ConstraintType.PERPENDICULAR -> "⊥"
-        ConstraintType.EQUAL -> "="
-        ConstraintType.TANGENT -> "T"
-        ConstraintType.SYMMETRIC -> "S"
-        ConstraintType.MIDPOINT -> "M"
-        ConstraintType.FIX -> "F"
-        ConstraintType.RADIUS -> "R "
-        ConstraintType.DIAMETER -> "⌀ "
-        else -> ""
-    }
+private fun sign(type: ConstraintType) = when (type) {
+    ConstraintType.COINCIDENT -> "⊙"
+    ConstraintType.POINT_ON -> "∈"
+    ConstraintType.HORIZONTAL -> "H"
+    ConstraintType.VERTICAL -> "V"
+    ConstraintType.PARALLEL -> "∥"
+    ConstraintType.PERPENDICULAR -> "⊥"
+    ConstraintType.EQUAL -> "="
+    ConstraintType.TANGENT -> "T"
+    ConstraintType.SYMMETRIC -> "S"
+    ConstraintType.MIDPOINT -> "M"
+    ConstraintType.FIX -> "F"
+    ConstraintType.RADIUS -> "R "
+    ConstraintType.DIAMETER -> "⌀ "
+    else -> ""
 }
 
 private class Look(scheme: ColorScheme, val measurer: TextMeasurer) {
@@ -401,7 +370,7 @@ private class Look(scheme: ColorScheme, val measurer: TextMeasurer) {
 }
 
 /** Draws one sketch. Kept apart from the composable, because the loupe draws everything a second time. */
-private class Drawing(val on: DrawScope, val sketch: Sketch, val s: Sketching, val view: SketchView, val look: Look) {
+private class Drawing(val on: DrawScope, val sketch: Sketch, val s: Sketching, val view: SketchView, val labels: List<SketchLabel>, val look: Look) {
     private val index = SketchIndex(sketch)
     private val size: Size = on.size
 
@@ -468,28 +437,24 @@ private class Drawing(val on: DrawScope, val sketch: Sketch, val s: Sketching, v
 
     private fun labels() {
         val dp = px(1.dp)
-        for (l in Labels(sketch, view, size.width, size.height, dp).all) {
-            val color = when {
-                l.constraint.id in s.conflict || l.constraint.id in s.freedom?.redundant.orEmpty() -> look.wrong
-                l.constraint.id in s.picked -> look.picked
-                else -> look.label
-            }
-            l.line?.let { (a, b) ->
-                val thin = color.copy(alpha = color.alpha * 0.6f)
-                on.drawLine(thin, l.ends[0], a, dp)
-                on.drawLine(thin, l.ends[1], b, dp)
-                on.drawLine(thin, a, b, dp)
-            }
-            text(if (l.constraint.driving) l.text else "(${l.text})", l.at, color)
+        val origin = screen(Vec2(0.0, 0.0))
+        fun at(p: Vec2) = origin + Offset(p.x.toFloat(), p.y.toFloat())
+        fun color(l: SketchLabel) = when {
+            l.constraint.id in s.conflict || l.constraint.id in s.freedom?.redundant.orEmpty() -> look.wrong
+            l.constraint.id in s.picked -> look.picked
+            else -> look.label
         }
+        // All lines first, so that none of them runs across a text.
+        for (l in labels) for ((a, b) in l.lines) color(l).let { on.drawLine(it.copy(alpha = it.alpha * 0.6f), at(a), at(b), dp) }
+        for (l in labels) text(writtenAt(l.constraint, index), at(l.at), color(l))
     }
 
     private fun text(text: String, middle: Offset, color: Color) {
-        val laid = look.measurer.measure(text, TextStyle(color, 13.sp))
+        val laid = look.measurer.measure(text, LABEL_STYLE)
         val corner = middle - Offset(laid.size.width / 2f, laid.size.height / 2f)
         if (corner.x > size.width || corner.y > size.height || corner.x + laid.size.width < 0 || corner.y + laid.size.height < 0) return
         on.drawRect(look.back.copy(alpha = 0.75f), corner, Size(laid.size.width.toFloat(), laid.size.height.toFloat()))
-        on.drawText(laid, topLeft = corner)
+        on.drawText(laid, color, corner)
     }
 
     /** The cross, and a circle that shows the place around it larger. */
@@ -511,13 +476,13 @@ private class Drawing(val on: DrawScope, val sketch: Sketch, val s: Sketching, v
             // What is at the cross goes to the middle of the ring.
             translate(center.x - at.x, center.y - at.y) {
                 scale(2.5f, at) {
-                    Drawing(this, sketch, s, view, look).run {
+                    Drawing(this, sketch, s, view, labels, look).run {
                         grid()
                         all(aim)
                     }
                 }
             }
-            Drawing(this, sketch, s, view, look).cross(center, px(20.dp), color)
+            Drawing(this, sketch, s, view, labels, look).cross(center, px(20.dp), color)
         }
         on.drawCircle(color, r, center, style = Stroke(px(2.dp)))
         val p = aim.on(sketch)

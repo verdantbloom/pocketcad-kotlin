@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -87,23 +88,29 @@ private fun ModelScreen(model: ModelViewModel = viewModel(), feedback: FeedbackV
             onFeedback = { window?.let { feedback.open(it, feedbackState(state)) } },
         )
     }
-    val scene = @Composable { modifier: Modifier, sides: WindowInsetsSides ->
-        Box(modifier) {
-            Model(model, state) { view = it }
-            val clear = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)).padding(8.dp)
-            if (state.sketching != null) {
-                SketchCanvas(model, state, state.sketching!!, clear)
-            } else {
-                Column(clear, verticalArrangement = Arrangement.spacedBy(8.dp)) { Messages(model, state) }
+    val scene = @Composable { modifier: Modifier, sides: WindowInsetsSides, below: WindowInsetsSides, most: Dp ->
+        val clear = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides))
+        val s = state.sketching
+        Column(modifier) {
+            // A drawing keeps clear of the system bars and has its status below it, so that nothing lies over it.
+            Box(Modifier.weight(1f).then(if (s != null) clear else Modifier)) {
+                Model(model, state) { view = it }
+                if (s != null) {
+                    SketchCanvas(model, state, s)
+                } else {
+                    Column(clear.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Messages(model, state) }
+                }
             }
+            if (s != null) SketchStatus(state, s, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(below)).heightIn(max = most))
         }
     }
     Surface(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             val most = maxHeight * 0.45f
+            val status = maxHeight * 0.25f
             if (maxWidth >= 600.dp) {
                 Row(Modifier.fillMaxSize()) {
-                    scene(Modifier.weight(1f).fillMaxHeight(), WindowInsetsSides.Top + WindowInsetsSides.Start)
+                    scene(Modifier.weight(1f).fillMaxHeight(), WindowInsetsSides.Top + WindowInsetsSides.Start, WindowInsetsSides.Bottom + WindowInsetsSides.Start, status)
                     panel(
                         Modifier.width(360.dp).fillMaxHeight()
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)),
@@ -112,7 +119,7 @@ private fun ModelScreen(model: ModelViewModel = viewModel(), feedback: FeedbackV
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
-                    scene(Modifier.weight(1f).fillMaxWidth(), WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    scene(Modifier.weight(1f).fillMaxWidth(), WindowInsetsSides.Top + WindowInsetsSides.Horizontal, WindowInsetsSides.Horizontal, status)
                     panel(
                         Modifier.fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))

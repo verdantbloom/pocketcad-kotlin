@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.WindowInsets
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,11 +21,17 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import bar.verdantbloom.pocketcad.core.ArcEntity
+import bar.verdantbloom.pocketcad.core.Area
 import bar.verdantbloom.pocketcad.core.CircleEntity
 import bar.verdantbloom.pocketcad.core.ConstraintType
 import bar.verdantbloom.pocketcad.core.DocumentReader
@@ -38,6 +45,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -268,6 +276,78 @@ class SketchScreenTest {
         assertEquals(done, DocumentReader.read(file.readText()))
         assertEquals(pocketed, volume, 1e-3)
         file.delete()
+    }
+
+    /** Everything that is drawn is inside the drawing, no two texts meet, and nothing else lies over it. */
+    private fun nothingIsCovered(vararg status: String) {
+        waitUntilStill { canvas.fetchSemanticsNode().boundsInWindow.bottom }
+        val area = canvas.fetchSemanticsNode().boundsInWindow
+        // The texts of the panel do not reach the drawing either.
+        val names = status.toList() + listOf("Select", "Line", "Undo", "Fit", "Menu", "Done")
+        for (name in names) for (node in compose.onAllNodesWithText(name, substring = name in status).fetchSemanticsNodes()) {
+            assertFalse("\"$name\" lies over the drawing", node.boundsInWindow.overlaps(area))
+        }
+        scenario!!.onActivity {
+            val bars = it.window.decorView.rootWindowInsets.getInsets(WindowInsets.Type.systemBars())
+            assertTrue("the status bar lies over the drawing", area.top >= bars.top)
+            assertTrue("the navigation bar lies over the drawing", area.bottom <= it.window.decorView.height - bars.bottom)
+        }
+        val view = model.sketchView!!
+        val measurer = TextMeasurer(createFontFamilyResolver(scenarioContext), LocaleList("en"), Density(scenarioContext), LayoutDirection.Ltr)
+        val labels = labelsOf(sketch, measurer, Density(scenarioContext)).place(sketch, view.scale)
+        assertEquals(sketch.constraints.size, labels.size)
+        val origin = view.toScreen(Vec2(0.0, 0.0), area.width.toInt(), area.height.toInt())
+        val inside = Area(-origin.x, -origin.y, area.width - origin.x, area.height - origin.y)
+        for ((i, l) in labels.withIndex()) {
+            assertTrue("${l.constraint} is cut off", l.extent in inside)
+            for (o in labels.drop(i + 1)) assertFalse("${l.constraint} and ${o.constraint} overlap", l.box.meets(o.box))
+        }
+        for (p in sketch.entities.filterIsInstance<PointEntity>()) {
+            assertTrue(view.toScreen(p.at, area.width.toInt(), area.height.toInt()).let { it.x in 0.0..area.width.toDouble() && it.y in 0.0..area.height.toDouble() })
+        }
+    }
+
+    private val scenarioContext: Context get() {
+        lateinit var c: Context
+        scenario!!.onActivity { c = it }
+        return c
+    }
+
+    @Test fun nothingCoversTheDrawingAfterFit() {
+        newSketch()
+        drawPlate()
+        press("Fit")
+        nothingIsCovered("Fully constrained")
+        screenshot("sketch-fit")
+        // The longest status there is: a refusal and what stands in the way.
+        compose.runOnIdle { model.pick(sketch.entities.filterIsInstance<LineEntity>()[1].id) }
+        settle()
+        press("Horizontal", scroll = true)
+        shows("In the way:")
+        press("Fit")
+        nothingIsCovered("Fully constrained", "Nothing was changed", "In the way:")
+        screenshot("sketch-fit-refusal")
+    }
+
+    @Test fun manyDimensionsFromOneCornerStayReadable() {
+        val points = listOf("p1" to (10 to 8), "p2" to (20 to 16), "p3" to (30 to 24), "p4" to (40 to 30))
+        val entities = points.joinToString("") { (id, p) -> """{"id":"$id","type":"point","x":${p.first},"y":${p.second}},""" }
+        val sizes = points.joinToString("") { (id, p) ->
+            """{"id":"x$id","type":"distance_x","refs":["o","$id"],"value":${p.first}},{"id":"y$id","type":"distance_y","refs":["o","$id"],"value":${p.second}},"""
+        }
+        val text = """{"format":"pocketcad","version":2,"name":"n","requires":["sketch"],"features":[{"id":"box1","type":"box","x":1,"y":1,"z":1},
+            {"id":"sketch1","type":"sketch","plane":"XY","entities":[{"id":"o","type":"point","x":0,"y":0},$entities{"id":"p5","type":"point","x":40,"y":0},
+            {"id":"l1","type":"line","a":"o","b":"p5"},{"id":"l2","type":"line","a":"p5","b":"p4"},{"id":"l3","type":"line","a":"o","b":"p4"}],
+            "constraints":[$sizes{"id":"h","type":"horizontal","refs":["l1"]},{"id":"v","type":"vertical","refs":["l2"]},{"id":"f","type":"fix","refs":["o"]}]}],"root":"box1"}"""
+        compose.runOnIdle { model.openText(text) }
+        compose.waitUntil(60_000) { state.error != null || state.document.name == "n" }
+        assertNull(state.error, state.error)
+        settle()
+        compose.runOnIdle { model.openSketch("sketch1") }
+        settle()
+        press("Fit")
+        nothingIsCovered("Fully constrained")
+        screenshot("sketch-crowded")
     }
 
     @Test fun workInTheMiddleOfASketchComesBack() {
