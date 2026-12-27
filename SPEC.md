@@ -20,7 +20,8 @@ is still a plan.
 2. Open and save the shared pocketcad document; every v1 document opens, and a document that uses only
    v1 features is saved as v1.
 3. Results are always closed solids fit for 3D printing: export STL and 3MF.
-4. Works offline, no account, no network permission, no proprietary dependency. Suitable for F-Droid.
+4. Works offline, no account, no proprietary dependency. The internet is used only for feedback that the
+   user sends. Suitable for F-Droid.
 5. A geometry core that runs on a plain JVM, so most tests run on the build machine without a device.
 6. Usable one-handed on a 6.7 inch screen; scales up to tablets and stylus later.
 
@@ -298,8 +299,16 @@ the last good result. Load errors show the message and offer to open the file re
 
 Storage Access Framework for open and save-as (`ACTION_OPEN_DOCUMENT`, `ACTION_CREATE_DOCUMENT`);
 persisted URI permissions for recent files; autosave of the working copy to app-private storage with
-write-to-temp-then-rename; sharing exports through `FileProvider`. No storage permission and no
-network permission are requested.
+write-to-temp-then-rename; sharing exports through `FileProvider`. No storage permission is
+requested.
+
+### Feedback
+
+A form in the menu sends a message, and a picture of the app's own window if the user leaves it ticked, to the
+project's feedback service, which files a public GitHub issue. The form says so beside Send, and nothing is sent
+before Send is tapped. Document contents, file names and device identifiers are never included. Reports that cannot
+be sent wait in a small queue that is left out of backups. `INTERNET` is requested for this alone, and cleartext
+traffic is blocked.
 
 ### Later
 
@@ -409,7 +418,7 @@ such; they never count as conformance.
 - On the phone: the app opens a bundled sample, orbits, pans and zooms smoothly, opens a v1 file from
   the system picker, shows a readable error for a broken file, and exports a binary STL whose triangle
   count and volume match the evaluated mesh when read back by the host test tool.
-- The APK contains no `INTERNET` permission.
+- `INTERNET` is the only permission the app asks for, used only by the feedback form; cleartext traffic is blocked.
 
 **M1**
 

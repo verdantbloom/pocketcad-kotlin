@@ -27,6 +27,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":feedback"))
     implementation(project(":kernel-android"))
     implementation(project(":render"))
     implementation(platform(libs.compose.bom))

@@ -17,6 +17,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import bar.verdantbloom.pocketcad.core.OrbitCamera
 import bar.verdantbloom.pocketcad.core.Stl
 import java.io.File
 import org.junit.After
@@ -49,7 +50,9 @@ class ModelScreenTest {
         scenario?.close()
     }
 
-    private fun waitForSolid() = compose.waitUntil(10_000) { model.state.value.run { mesh != null && !busy } }
+    /** Also waits for the view to fit the solid, which happens a little later. */
+    private fun waitForSolid() =
+        compose.waitUntil(10_000) { model.state.value.run { mesh != null && !busy } && model.camera != OrbitCamera() }
 
     @Test fun opensASampleAndExportsIt() {
         compose.onNodeWithText("Samples").performClick()

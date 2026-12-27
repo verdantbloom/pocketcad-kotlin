@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "pocketcad-kotlin"
-include(":core", ":kernel-jni", ":kernel-android", ":conformance", ":render", ":app")
+include(":core", ":feedback", ":kernel-jni", ":kernel-android", ":conformance", ":render", ":app")

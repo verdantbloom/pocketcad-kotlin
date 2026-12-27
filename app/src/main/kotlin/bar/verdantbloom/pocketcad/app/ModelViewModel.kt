@@ -29,6 +29,8 @@ data class ModelState(
     val mesh: Mesh? = null,
     val busy: Boolean = false,
     val error: String? = null,
+    /** For feedback: [error] without what the system said about a file, which can hold its name. */
+    val errorToReport: String? = null,
     val notice: String? = null,
     /** Goes up with each new solid, so the view knows when to fit. */
     val generation: Int = 0,
@@ -110,16 +112,17 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: TooLarge) {
                 fail(text(R.string.too_large))
             } catch (e: IOException) {
-                fail(text(R.string.open_failed, e.message.orEmpty()))
+                fail(text(R.string.open_failed, e.message.orEmpty()), text(R.string.open_failed, e.javaClass.simpleName))
             } catch (e: SecurityException) {
-                fail(text(R.string.open_failed, e.message.orEmpty()))
+                fail(text(R.string.open_failed, e.message.orEmpty()), text(R.string.open_failed, e.javaClass.simpleName))
             } catch (e: OutOfMemoryError) {
                 fail(text(R.string.not_enough_memory))
             }
         }
     }
 
-    private fun fail(message: String) = _state.update { it.copy(busy = false, error = message) }
+    private fun fail(message: String, toReport: String = message) =
+        _state.update { it.copy(busy = false, error = message, errorToReport = toReport) }
 
     private fun text(id: Int, vararg args: Any) = getApplication<Application>().getString(id, *args)
 

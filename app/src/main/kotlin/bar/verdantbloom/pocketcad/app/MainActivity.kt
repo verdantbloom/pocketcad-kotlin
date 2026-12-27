@@ -2,6 +2,7 @@ package bar.verdantbloom.pocketcad.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -65,8 +66,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ModelScreen(model: ModelViewModel = viewModel()) {
+private fun ModelScreen(model: ModelViewModel = viewModel(), feedback: FeedbackViewModel = viewModel()) {
     val state by model.state.collectAsStateWithLifecycle()
+    val window = LocalActivity.current?.window
     var view by remember { mutableStateOf<ModelView?>(null) }
 
     Box(Modifier.fillMaxSize()) {
@@ -80,9 +82,14 @@ private fun ModelScreen(model: ModelViewModel = viewModel()) {
                 state.error?.let { Banner(it, isError = true, onDismiss = model::dismiss) }
                 state.notice?.let { Banner(it, isError = false, onDismiss = model::dismiss) }
             }
-            Toolbar(model, state, onFit = { view?.fit() })
+            Toolbar(
+                model, state,
+                onFit = { view?.fit() },
+                onFeedback = { window?.let { feedback.open(it, feedbackState(state)) } },
+            )
         }
     }
+    Feedback(feedback)
 }
 
 @Composable
@@ -119,6 +126,7 @@ private fun Summary(state: ModelState) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text(
                 state.name.ifBlank { stringResource(R.string.app_name) },
+                Modifier.hiddenInPicture(),
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -153,14 +161,14 @@ private fun Banner(message: String, isError: Boolean, onDismiss: () -> Unit) {
         ),
     ) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(message, Modifier.weight(1f).padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+            Text(message, Modifier.weight(1f).padding(vertical = 12.dp).hiddenInPicture(), style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) }
         }
     }
 }
 
 @Composable
-private fun Toolbar(model: ModelViewModel, state: ModelState, onFit: () -> Unit) {
+private fun Toolbar(model: ModelViewModel, state: ModelState, onFit: () -> Unit, onFeedback: () -> Unit) {
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(model::openFile)
     }
@@ -184,6 +192,13 @@ private fun Toolbar(model: ModelViewModel, state: ModelState, onFit: () -> Unit)
                             },
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.feedback)) },
+                        onClick = {
+                            samples = false
+                            onFeedback()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.licences)) },
                         onClick = {
