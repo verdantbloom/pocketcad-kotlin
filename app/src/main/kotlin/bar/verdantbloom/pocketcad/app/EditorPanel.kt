@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -65,6 +67,7 @@ import bar.verdantbloom.pocketcad.core.Box as BoxFeature
 @Composable
 fun EditorPanel(model: ModelViewModel, state: ModelState, modifier: Modifier, tall: Boolean, onFit: () -> Unit, onFeedback: () -> Unit) {
     if (state.sketching != null) return SketchPanel(model, state, state.sketching, modifier, tall, onFit, onFeedback)
+    if (state.rimming != null) return RimPanel(model, state, state.rimming, modifier, tall, onFit, onFeedback)
     val selected = state.selected?.let(state.document::feature)
     var open by rememberSaveable { mutableStateOf(true) }
     BackHandler(enabled = selected != null) { model.select(null) }
@@ -79,15 +82,28 @@ fun EditorPanel(model: ModelViewModel, state: ModelState, modifier: Modifier, ta
                 }
             }
             HorizontalDivider()
-            Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceEvenly) {
+            ButtonBar {
                 AddMenu(model, state)
-                TextButton(model::undo, enabled = state.canUndo) { Text(stringResource(R.string.undo)) }
-                TextButton(model::redo, enabled = state.canRedo) { Text(stringResource(R.string.redo)) }
-                TextButton(onFit) { Text(stringResource(R.string.fit)) }
+                BarButton(R.string.undo, model::undo, state.canUndo)
+                BarButton(R.string.redo, model::redo, state.canRedo)
+                BarButton(R.string.fit, onFit)
                 MainMenu(model, state, onFeedback)
             }
         }
     }
+}
+
+/** The row at the bottom of a panel. With very large letters it takes a second row instead of breaking words. */
+@Composable
+fun ButtonBar(buttons: @Composable () -> Unit) =
+    FlowRow(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceEvenly) { buttons() }
+
+/** Narrower than usual, so that five of them fit beside each other. */
+@Composable
+fun BarButton(text: Int, onClick: () -> Unit, enabled: Boolean = true, main: Boolean = false) {
+    val label = @Composable { Text(stringResource(text), maxLines = 1, softWrap = false) }
+    if (main) Button(onClick, enabled = enabled, contentPadding = PaddingValues(14.dp, 8.dp)) { label() }
+    else TextButton(onClick, enabled = enabled, contentPadding = PaddingValues(8.dp)) { label() }
 }
 
 private val FeatureType.label
@@ -125,7 +141,7 @@ private fun AddMenu(model: ModelViewModel, state: ModelState) {
     var asking by rememberSaveable { mutableStateOf(false) }
     if (asking) NewSketchDialog(model, state) { asking = false }
     Box {
-        TextButton({ expanded = true }, enabled = !state.opening) { Text(stringResource(R.string.add)) }
+        BarButton(R.string.add, { expanded = true }, enabled = !state.opening)
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             // Sketches come first, because most parts begin with one.
             for (type in FeatureType.entries.sortedByDescending { it == FeatureType.SKETCH }) {
@@ -139,7 +155,11 @@ private fun AddMenu(model: ModelViewModel, state: ModelState) {
                     enabled = type != FeatureType.PAD || state.document.features.any { it is Sketch },
                     onClick = {
                         expanded = false
-                        if (type == FeatureType.SKETCH) asking = true else model.add(type)
+                        when (type) {
+                            FeatureType.SKETCH -> asking = true
+                            FeatureType.ROUND, FeatureType.BEVEL -> model.chooseRim(bevel = type == FeatureType.BEVEL)
+                            else -> model.add(type)
+                        }
                     },
                 )
             }
@@ -272,6 +292,7 @@ private fun FeatureEditor(model: ModelViewModel, state: ModelState, f: Feature) 
     // The problem has its own place above the fields, so that it does not move the one being typed in.
     if (problem != null) ProblemText(problem, Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp))
     LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (f is Rim) item(key = "edges") { RimEdgeChoice(model, state, f) }
         if (f is Sketch) item(key = "sketch") { SketchFeature(model, state, f) }
         inputs(model, state, f)
         for ((i, n) in numbers.withIndex()) {

@@ -8,7 +8,8 @@ Track: FreeCAD-style parametric CAD for Android phones, in Kotlin. Free and open
 Companions: `RESEARCH.md` (sources, and what is unverified) and `SHARED.md` (requests to the shared
 document format). Seed: `../SPEC.md` (format v1). Date: 2026-12-26.
 
-M0 has been built, M1 except for the parts listed in section 13, and from M2 the sketcher, pad and pocket. Section 13
+M0 has been built, M1 except for the parts listed in section 13, from M2 the sketcher, pad and pocket, and
+> from M4 rounds and bevels. Section 13
 records what was found and where the app differs from the plan. Everything else is still a plan.
 
 ## 1. Goals and non-goals
@@ -622,6 +623,23 @@ pocket, and reading and writing version 2. Not built yet from the M2 row: revolv
 - A sketch with a constraint type this version does not know is kept as it is and cannot be edited until that constraint
   is deleted.
 - An open sketch, its tool and a curve in progress are part of the autosave. The undo history is not, as before.
+
+### What the round and bevel work found
+
+Built ahead of the rest of M4: fillet and chamfer of a sketch corner, and `round` and `bevel` (capability `rims`) on
+the outlines of box, cylinder, extrude and pad, as the shared format defines them.
+
+- A round or bevel is computed from the numbers of its prism, not with the kernel: sections of the outline, joined by
+  flat faces. Manifold takes the resulting meshes of all shared fixtures, by themselves and in booleans.
+- Each end face is triangulated by itself, because triangles that suit the outline at one end can overlap at the other.
+- The app inserts the step directly after the pad, and everything that used the pad then uses the step. For a pocket or
+  boss it finds out which end is the opening, floor or foot by testing points of the other solid beside the outline.
+- A new step starts with the first of 1, 0.5, 0.2 and 0.1 mm that fits, a corner with the first of 5, 2, 1, 0.5, 0.2
+  and 0.1 mm. Both have 8 steps for a quarter circle.
+- Deleting a round or bevel gives its users the solid it was made from.
+- In the 3D view, only edges that the solid does not hide can be tapped. The list has all of them.
+- Changing the size of a rounded corner in a sketch that is not fully constrained can also move its lines a little,
+  because the solver spreads the change over everything that is free.
 
 ### Out of M0
 

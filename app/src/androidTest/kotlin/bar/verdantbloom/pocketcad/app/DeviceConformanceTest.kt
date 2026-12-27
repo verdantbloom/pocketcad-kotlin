@@ -48,6 +48,16 @@ class DeviceConformanceTest {
 
     @Test fun sharedRimFixtures() = runAll("rims")
 
+    @Test fun theKernelTakesEveryRim() {
+        val valid = load("fixtures/rims")
+        val kernel = ManifoldKernel()
+        val failed = valid.map { Conformance.runKernel(it, kernel) }.filter { it.problem != null }
+        Log.i("pocketcad", "rims through Manifold: ${valid.size - failed.size} of ${valid.size} passed")
+        assertTrue(valid.isNotEmpty())
+        assertEquals("", failed.joinToString("\n") { "${it.name}: ${it.problem}" })
+        assertEquals(0, kernel.liveSolids)
+    }
+
     @Test fun sharedSketchCorners() {
         val assets = instrumentation.context.assets
         fun cases(folder: String) = assets.list(folder).orEmpty().filter { it.endsWith(".json") }.sorted().map { "$folder/$it" }

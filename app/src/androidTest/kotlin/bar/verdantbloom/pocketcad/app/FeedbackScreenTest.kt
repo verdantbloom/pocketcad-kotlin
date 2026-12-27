@@ -285,6 +285,47 @@ class FeedbackScreenTest {
         }
     }
 
+    @Test fun namesOfEdgesStayPrivate() {
+        fun part(sides: String) = """{"format":"pocketcad","version":2,"name":"secret-part","requires":["sketch","rims"],"features":[
+            {"id":"secret-sketch","type":"sketch","plane":"XY","entities":[
+            {"id":"secret-a","type":"point","x":0,"y":0},{"id":"secret-b","type":"point","x":20,"y":0},{"id":"secret-c","type":"point","x":0,"y":20},
+            {"id":"secret-l","type":"line","a":"secret-a","b":"secret-b"},{"id":"secret-m","type":"line","a":"secret-b","b":"secret-c"},
+            {"id":"secret-n","type":"line","a":"secret-c","b":"secret-a"}],"constraints":[]},
+            {"id":"secret-pad","type":"pad","sketch":"secret-sketch","h":10,"h2":0},
+            {"id":"secret-round","type":"round","input":"secret-pad","at":"top","r":30,"segments":4,"sides":[$sides]}],"root":"secret-round"}"""
+        val steps = listOf<Pair<String, () -> Unit>>(
+            "too large" to { model.select("secret-round") }, "gone" to { model.select("secret-round") }, "places" to { model.chooseRim(false) },
+        )
+        for ((step, prepare) in steps) {
+            model.openText(part(if (step == "gone") "\"secret-l\",\"secret-lost\"" else "\"secret-l\""))
+            compose.waitUntil(60_000) { model.state.value.run { !busy && !opening && failure != null && ("secret-lost" in failure!!.message) == (step == "gone") } }
+            compose.runOnIdle(prepare)
+            compose.waitUntil(60_000) { model.state.value.rimming.let { it == null || it.places != null } }
+            compose.waitForIdle()
+            val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val names = compose.onAllNodesWithText("secret", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+                .map { it.boundsInRoot }.filter { it.width > 8 && it.height > 8 && it.bottom <= screen.bottom }
+            assertTrue("names are on screen: $step", names.isNotEmpty())
+            openForm()
+            press("Confusing")
+            press("Send")
+            shows("Thank you! Sent.")
+            press("Close")
+            val body = server.requests.last().json
+            assertFalse(step, "secret" in JsonObject(body - "image").toString())
+            assertTrue(step, "…" in body.getValue("state").jsonObject.text("error"))
+            val jpeg = Base64.decode(body.text("image").substringAfter(','), Base64.DEFAULT)
+            File(context.cacheDir, "feedback-rim-${step.replace(' ', '-')}.jpg").writeBytes(jpeg)
+            val picture = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+            val scale = picture.width.toFloat() / context.resources.displayMetrics.widthPixels
+            for (at in names) {
+                val y = (at.center.y * scale).toInt()
+                val line = ((at.left * scale).toInt() + 2 until (at.right * scale).toInt() - 2).map { picture.getPixel(it, y) }
+                assertTrue("$step: plain grey over $at", line.all { p -> listOf(Color.red(p), Color.green(p), Color.blue(p)).all { it in 124..148 } })
+            }
+        }
+    }
+
     @Test fun namesInASketchStayPrivate() {
         model.openText(
             """{"format":"pocketcad","version":2,"name":"secret-part","requires":["sketch"],"features":[

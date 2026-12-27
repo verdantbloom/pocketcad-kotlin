@@ -9,11 +9,15 @@ import bar.verdantbloom.pocketcad.core.OrbitCamera
 import kotlin.math.hypot
 
 /**
- * The 3D view. One finger orbits, two fingers pan and zoom, a double tap fits the solid. It draws
- * only when something changed.
+ * The 3D view. One finger orbits, two fingers pan and zoom, a double tap fits the solid. A single tap goes
+ * to [onTap]. It draws only when something changed.
  */
 @SuppressLint("ViewConstructor")
-class ModelView(context: Context, private val onCamera: (OrbitCamera) -> Unit) : GLSurfaceView(context) {
+class ModelView(
+    context: Context,
+    private val onTap: (x: Float, y: Float) -> Unit = { _, _ -> },
+    private val onCamera: (OrbitCamera) -> Unit,
+) : GLSurfaceView(context) {
     private val renderer = ModelRenderer()
     private var fingers = 0
     private var lastX = 0f
@@ -23,6 +27,11 @@ class ModelView(context: Context, private val onCamera: (OrbitCamera) -> Unit) :
     private val taps = GestureDetector(
         context,
         object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                onTap(e.x, e.y)
+                return true
+            }
+
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 fit()
                 return true

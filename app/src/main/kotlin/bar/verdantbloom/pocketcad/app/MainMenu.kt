@@ -38,7 +38,7 @@ fun MainMenu(model: ModelViewModel, state: ModelState, onFeedback: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     var shown by rememberSaveable { mutableStateOf<Shown?>(null) }
     Box {
-        TextButton(onClick = { expanded = true }) { Text(stringResource(R.string.menu)) }
+        BarButton(R.string.menu, { expanded = true })
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             @Composable fun item(text: Int, enabled: Boolean = !state.opening, action: () -> Unit) = DropdownMenuItem(
                 text = { Text(stringResource(text)) },

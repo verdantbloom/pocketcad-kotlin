@@ -28,6 +28,16 @@ class HostConformanceTest {
 
     @Test fun sharedRimFixtures() = runAll("Shared rims", shared.resolveSibling("cad-v2-rims"))
 
+    @Test fun theKernelTakesEveryRim() {
+        val valid = Conformance.load(shared.resolveSibling("cad-v2-rims")).filterNot { it.name.startsWith("invalid") }
+        val kernel = ManifoldKernel()
+        val failed = valid.map { Conformance.runKernel(it, kernel) }.filter { it.problem != null }
+        println("Shared rims through Manifold: ${valid.size - failed.size} of ${valid.size} passed")
+        assertTrue(valid.isNotEmpty())
+        assertEquals("", failed.joinToString("\n") { "${it.name}: ${it.problem}" })
+        assertEquals(0, kernel.liveSolids)
+    }
+
     @Test fun sharedSketchCorners() {
         val folder = shared.resolveSibling("cad-v2-corners")
         val cases = CornerConformance.load(folder)

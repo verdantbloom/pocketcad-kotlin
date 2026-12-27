@@ -46,6 +46,7 @@ import bar.verdantbloom.pocketcad.core.Choices
 import bar.verdantbloom.pocketcad.core.CircleEntity
 import bar.verdantbloom.pocketcad.core.Constraint
 import bar.verdantbloom.pocketcad.core.ConstraintType
+import bar.verdantbloom.pocketcad.core.Corners
 import bar.verdantbloom.pocketcad.core.Entity
 import bar.verdantbloom.pocketcad.core.NumberText
 import bar.verdantbloom.pocketcad.core.Plane
@@ -96,12 +97,12 @@ fun SketchPanel(model: ModelViewModel, state: ModelState, s: Sketching, modifier
                 }
             }
             HorizontalDivider()
-            Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-                TextButton(model::undo, enabled = state.canUndo || s.placed.isNotEmpty() && !s.chained) { Text(stringResource(R.string.undo)) }
-                TextButton(model::redo, enabled = state.canRedo) { Text(stringResource(R.string.redo)) }
-                TextButton(onFit) { Text(stringResource(R.string.fit)) }
+            ButtonBar {
+                BarButton(R.string.undo, model::undo, state.canUndo || s.placed.isNotEmpty() && !s.chained)
+                BarButton(R.string.redo, model::redo, state.canRedo)
+                BarButton(R.string.fit, onFit)
                 MainMenu(model, state, onFeedback)
-                Button(::done, enabled = s.preview == null) { Text(stringResource(R.string.done)) }
+                BarButton(R.string.done, ::done, enabled = s.preview == null, main = true)
             }
         }
     }
@@ -166,13 +167,14 @@ private fun Picked(model: ModelViewModel, state: ModelState, s: Sketching, sketc
 }
 
 @Composable
-private fun Dimension(model: ModelViewModel, s: Sketching, k: Constraint) {
+private fun Dimension(model: ModelViewModel, s: Sketching, k: Constraint, sizeOnly: Boolean = false) {
     val type = k.type ?: return
     fun now() = (model.state.value.document.feature(s.id) as? Sketch)?.constraints?.find { it.id == k.id }?.value ?: k.value ?: 0.0
     if (type.value != ValueRule.NONE && k.driving) {
         val quantity = if (type == ConstraintType.ANGLE) Quantity.ANGLE else if (type.value == ValueRule.POSITIVE) Quantity.LENGTH else Quantity.POSITION
         ValueRow(model, stringResource(type.label), k.value ?: 0.0, quantity, last = true, current = ::now, mayDiffer = true) { model.setDimension(k.id, it) }
     }
+    if (sizeOnly) return
     if (k.id in s.freedom?.redundant.orEmpty()) ProblemText(stringResource(R.string.repeats))
     if (type.value != ValueRule.NONE) {
         Check(stringResource(R.string.measured_only), !k.driving) { model.setDriving(k.id, !it) }
@@ -180,8 +182,8 @@ private fun Dimension(model: ModelViewModel, s: Sketching, k: Constraint) {
 }
 
 @Composable
-private fun Check(text: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().toggleable(on, enabled, Role.Checkbox, onValueChange = onChange).heightIn(min = 48.dp),
+internal fun Check(text: String, on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onChange: (Boolean) -> Unit) = Row(
+    modifier.fillMaxWidth().toggleable(on, enabled, Role.Checkbox, onValueChange = onChange).heightIn(min = 48.dp),
     Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
 ) {
     Checkbox(on, onCheckedChange = null, enabled = enabled)
@@ -192,7 +194,14 @@ private fun Check(text: String, on: Boolean, enabled: Boolean = true, onChange: 
 private fun Entities(model: ModelViewModel, sketch: Sketch, s: Sketching, entities: List<Entity>) {
     if (sketch.constraints.any { it.type == null }) return Text(stringResource(R.string.unknown_constraints), style = MaterialTheme.typography.bodySmall)
     val choices = remember(sketch, s.picked) { Choices.of(sketch, s.picked) }
+    val corner = remember(sketch, s.picked) { Corners.lines(sketch, s.picked) }
+    // The sizes of a corner that is rounded or bevelled already are found at its arc or line.
+    for (k in entities.singleOrNull()?.let { Corners.sizes(sketch, it.id) }.orEmpty()) key(k.id) { Dimension(model, s, k, sizeOnly = true) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (corner != null) {
+            Button({ model.addCorner(corner, bevel = false) }) { Text(stringResource(R.string.round_corner)) }
+            OutlinedButton({ model.addCorner(corner, bevel = true) }) { Text(stringResource(R.string.bevel_corner)) }
+        }
         for (c in choices) OutlinedButton({ model.constrain(c) }) { Text(stringResource(c.type.label)) }
         val curves = entities.filter { it !is PointEntity }
         if (curves.isNotEmpty()) {
@@ -201,7 +210,7 @@ private fun Entities(model: ModelViewModel, sketch: Sketch, s: Sketching, entiti
         }
         (entities.singleOrNull() as? ArcEntity)?.let { TextButton({ model.flipArc(it.id) }) { Text(stringResource(R.string.flip_arc)) } }
     }
-    if (choices.isEmpty()) Text(stringResource(R.string.no_constraint_fits), style = MaterialTheme.typography.bodySmall)
+    if (choices.isEmpty() && corner == null) Text(stringResource(R.string.no_constraint_fits), style = MaterialTheme.typography.bodySmall)
     fun now(id: String) = (model.state.value.document.feature(s.id) as? Sketch)?.entities?.find { it.id == id }
     when (val e = entities.singleOrNull()) {
         is PointEntity -> {

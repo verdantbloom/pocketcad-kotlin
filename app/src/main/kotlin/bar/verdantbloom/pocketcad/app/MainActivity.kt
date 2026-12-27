@@ -95,6 +95,7 @@ private fun ModelScreen(model: ModelViewModel = viewModel(), feedback: FeedbackV
             // A drawing keeps clear of the system bars and has its status below it, so that nothing lies over it.
             Box(Modifier.weight(1f).then(if (s != null) clear else Modifier)) {
                 Model(model, state) { view = it }
+                if (s == null) RimOverlay(model, state)
                 if (s != null) {
                     SketchCanvas(model, state, s)
                 } else {
@@ -143,7 +144,8 @@ private fun Model(model: ModelViewModel, state: ModelState, onView: (ModelView) 
         modifier = Modifier.fillMaxSize().semantics { contentDescription = description },
         factory = { context ->
             lateinit var created: ModelView
-            ModelView(context) {
+            val reach = TAP_REACH * context.resources.displayMetrics.density
+            ModelView(context, onTap = { x, y -> model.tap(x, y, reach) }) {
                 model.camera = it
                 model.viewSize = created.width to created.height
             }.also {

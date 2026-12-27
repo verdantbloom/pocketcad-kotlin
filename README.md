@@ -3,8 +3,8 @@
 Parametric CAD (FreeCAD-style): Kotlin for Android. Part of [pocketcad](https://github.com/verdantbloom/pocketcad).
 
 Status: milestone M1, except edge lines, standard views and selecting by tapping the solid, and from M2 sketches with
-constraints, pad and pocket. The app makes and edits pocketcad documents (format versions 1 and 2), shows the solid in
-3D while you type, and exports a binary STL. Not there yet: revolve, sketches on a face, trim, sketch fillets, splines,
+constraints, pad and pocket, and from M4 rounded and bevelled corners and outlines. The app makes and edits pocketcad documents (format versions 1 and 2), shows the solid in
+3D while you type, and exports a binary STL. Not there yet: revolve, sketches on a face, trim, splines,
 expressions and STEP.
 
 - **Add** offers every feature of the format: box, cylinder, sphere, extrude, move / turn, union, subtract and
@@ -34,6 +34,19 @@ expressions and STEP.
 - **Done** asks what the sketch becomes: a pad, a pad joined to the result, or a pocket cut out of it. A pocket is a pad
   and a subtract in the file. Changing the sketch later rebuilds the solid.
 - A document without sketches is still written as version 1.
+
+## Rounded and bevelled edges
+
+- **In a sketch:** select two lines, or the point where they meet, then **Round corner** or **Bevel corner**. The size
+  can be changed at the new arc or line. Sizes that were measured to the corner are still measured to the sharp corner.
+- **On a solid:** **Add > Round edges** or **Bevel edges**, then tap an edge in the 3D view or choose it from the list:
+  top, bottom, the opening or floor of a pocket, the foot of a boss. All of the outline is taken; the step can be
+  limited to some outlines or single sides.
+- It works on the outlines of boxes, cylinders, extrusions and pads. For a pocket or boss, the app puts the step on its
+  pad, before the cut or join. Edges of spheres, and edges that only come about where solids meet, cannot be rounded;
+  the app says why. For an upright edge, round the corner in the sketch.
+- A size that does not fit is a fault at that step, and the last good part stays on screen. So is an edge that is no
+  longer in the sketch; it can be taken out of the step.
 
 ## Feedback
 
@@ -71,16 +84,16 @@ The APK is `app/build/outputs/apk/debug/app-debug.apk`, for arm64 phones with An
 ## Test
 
 The conformance tests need the
-[shared fixtures](https://github.com/verdantbloom/pocketcad/tree/main/fixtures): `cad`, `cad-v2` and `cad-v2-solve`. They are found by themselves
-when this repository is checked out inside pocketcad. Otherwise set `POCKETCAD_FIXTURES` to the `fixtures/cad` folder,
-with the other two beside it.
+[shared fixtures](https://github.com/verdantbloom/pocketcad/tree/main/fixtures): `cad`, `cad-v2`,
+`cad-v2-solve`, `cad-v2-rims` and `cad-v2-corners`. They are found by themselves when this repository is checked out
+inside pocketcad. Otherwise set `POCKETCAD_FIXTURES` to the `fixtures/cad` folder, with the others beside it.
 
 ```
 ./gradlew test                            # on this machine, with Manifold built for it
 ./gradlew :app:connectedDebugAndroidTest  # on a connected phone or emulator
 ```
 
-Both run every shared fixture and those in `fixtures-local/`. The device tests also check drawing, the editor, sketching
+Both run every shared fixture and those in `fixtures-local/`. The device tests also check drawing, the editor, sketching, rounding
 and the feedback form; the screen tests are skipped while the phone is locked. Gradle removes the app from the
 phone after the device tests, so install it again afterwards.
 
@@ -103,7 +116,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | Folder | Contents |
 |---|---|
-| `core` | Document model, editing, undo, validation, sketch solver, profiles, tessellation, evaluation, STL, camera maths. Plain Kotlin, no Android |
+| `core` | Document model, editing, undo, validation, sketch solver, profiles, rounds and bevels, tessellation, evaluation, STL, camera maths. Plain Kotlin, no Android |
 | `native` | The JNI layer and the script that fetches Manifold |
 | `kernel-jni` | The Kotlin side of the kernel, and its build for this machine |
 | `kernel-android` | The same native code built for phones |

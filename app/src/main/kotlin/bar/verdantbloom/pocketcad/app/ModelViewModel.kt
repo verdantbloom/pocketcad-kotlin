@@ -11,10 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import bar.verdantbloom.pocketcad.core.ArcEntity
+import bar.verdantbloom.pocketcad.core.BevelShape
 import bar.verdantbloom.pocketcad.core.CadException
+import bar.verdantbloom.pocketcad.core.Chamfer
 import bar.verdantbloom.pocketcad.core.CircleEntity
 import bar.verdantbloom.pocketcad.core.ConstraintChoice
 import bar.verdantbloom.pocketcad.core.ConstraintType
+import bar.verdantbloom.pocketcad.core.CornerRefused
 import bar.verdantbloom.pocketcad.core.Document
 import bar.verdantbloom.pocketcad.core.DocumentReader
 import bar.verdantbloom.pocketcad.core.Editor
@@ -22,6 +25,7 @@ import bar.verdantbloom.pocketcad.core.Edits
 import bar.verdantbloom.pocketcad.core.Entity
 import bar.verdantbloom.pocketcad.core.Evaluator
 import bar.verdantbloom.pocketcad.core.FeatureType
+import bar.verdantbloom.pocketcad.core.Fillet
 import bar.verdantbloom.pocketcad.core.LineEntity
 import bar.verdantbloom.pocketcad.core.Mesh
 import bar.verdantbloom.pocketcad.core.NumberKey
@@ -30,6 +34,11 @@ import bar.verdantbloom.pocketcad.core.OrbitCamera
 import bar.verdantbloom.pocketcad.core.Plane
 import bar.verdantbloom.pocketcad.core.PointEntity
 import bar.verdantbloom.pocketcad.core.Pull
+import bar.verdantbloom.pocketcad.core.Rim
+import bar.verdantbloom.pocketcad.core.RimPlace
+import bar.verdantbloom.pocketcad.core.RimPlaces
+import bar.verdantbloom.pocketcad.core.Rims
+import bar.verdantbloom.pocketcad.core.RoundShape
 import bar.verdantbloom.pocketcad.core.Session
 import bar.verdantbloom.pocketcad.core.Sketch
 import bar.verdantbloom.pocketcad.core.SketchConflict
@@ -102,6 +111,8 @@ data class ModelState(
     val pending: Pending? = null,
     /** Set while a sketch is open for drawing. */
     val sketching: Sketching? = null,
+    /** Set while an edge to round or bevel is being chosen. */
+    val rimming: Rimming? = null,
 ) {
     val name get() = document.name
 
@@ -118,7 +129,7 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<ModelState> = _state
 
     /** Kept here so that turning the phone does not reset the view. */
-    var camera = OrbitCamera()
+    var camera by mutableStateOf(OrbitCamera())
     var viewSize = 0 to 0
     var fittedGeneration = 0
 
@@ -205,12 +216,78 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     fun select(id: String?) {
         endTyping()
         outline = null
-        _state.update { it.copy(selected = id?.takeIf { _ -> it.document.feature(id) != null }, refusal = null) }
+        _state.update { it.copy(selected = id?.takeIf { _ -> it.document.feature(id) != null }, refusal = null, rimming = null) }
     }
 
     fun add(type: FeatureType) = change(fit = true) {
         val added = Edits.add(it, type, _state.value.selected)
         added.document to added.id
+    }
+
+    // Rounding and bevelling
+
+    /** Finds the edges that can be treated. To know what is an opening or a floor, the solids are needed. */
+    fun chooseRim(bevel: Boolean) {
+        if (_state.value.opening) return
+        select(null)
+        val document = editor.document
+        _state.update { it.copy(rimming = Rimming(bevel)) }
+        viewModelScope.launch {
+            val places = withContext(kernelThread) {
+                RimPlaces.of(document) { id ->
+                    try {
+                        evaluator.evaluate(document, id).mesh
+                    } catch (_: CadException) {
+                        null
+                    } catch (_: OutOfMemoryError) {
+                        null
+                    }
+                }
+            }
+            _state.update { if (it.document === document) it.copy(rimming = it.rimming?.copy(places = places)) else it }
+        }
+    }
+
+    fun setBevel(on: Boolean) = _state.update { it.copy(rimming = it.rimming?.copy(bevel = on)) }
+
+    fun cancelRim() = _state.update { it.copy(rimming = null, refusal = null) }
+
+    /** Treats all of an edge that is still free, with the first usual size that fits. The next thing to do is to change that. */
+    fun addRim(place: RimPlace) {
+        val bevel = _state.value.rimming?.bevel ?: return
+        val obstacle = place.obstacle
+        if (obstacle != null) return explain(obstacle.reason)
+        val loops = if (place.lines.all { it.free }) null else place.lines.filter { it.free }.map { it.owners[0] }
+        change { d ->
+            val tries = RIM_SIZES.map { size ->
+                Edits.addRim(d, place.on, place.at, if (bevel) BevelShape(size, size) else RoundShape(size, Edits.ROUND_STEPS), loops)
+            }
+            val added = tries.firstOrNull { Rims.problem(it.document, it.document.feature(it.id) as Rim) == null } ?: tries.first()
+            added.document to added.id
+        }
+    }
+
+    fun setRimEdges(id: String, loops: List<String>?, sides: List<String>?) = change { Edits.setRimEdges(it, id, loops, sides) to id }
+
+    private fun explain(message: Int) = _state.update { it.copy(rimming = it.rimming?.copy(message = message)) }
+
+    /** A tap in the 3D view, which chooses an edge while edges are what is being chosen. */
+    fun tap(x: Float, y: Float, reach: Float) {
+        val s = _state.value
+        if (s.sketching != null) return
+        val (width, height) = viewSize
+        fun near(places: List<RimPlace>, solid: Mesh?) = RimPlaces.nearest(places, solid, camera, width, height, x.toDouble(), y.toDouble(), reach.toDouble())
+        if (s.rimming != null) {
+            val hit = near(s.rimming.places ?: return, s.mesh) ?: return explain(R.string.no_edge_here)
+            return addRim(hit.place)
+        }
+        val rim = s.selected?.let(s.document::feature) as? Rim ?: return
+        val place = RimPlaces.of(s.document, rim) ?: return
+        // The rounded floor of a pocket lies over its old edge, so what the solid hides counts here.
+        val hit = near(listOf(place), null) ?: return
+        val edges = RimEdges(rim, place)
+        if (rim.sides != null) setRimEdges(rim.id, null, edges.toggleSide(hit.side))
+        else if (place.lines.size > 1) setRimEdges(rim.id, edges.toggleLoop(hit.line), null)
     }
 
     fun setNumber(id: String, key: NumberKey, value: Double) = change(group = id to key) { Edits.setNumber(it, id, key, value) to id }
@@ -285,7 +362,7 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 document = document, selected = selected?.takeIf { id -> document.feature(id) != null },
                 canUndo = editor.canUndo, canRedo = editor.canRedo, changed = document != saved, refusal = null,
-                sketching = it.sketching?.follow(document),
+                sketching = it.sketching?.follow(document), rimming = null,
             )
         }
         measure()
@@ -402,6 +479,27 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
         var added: String? = null
         changeSketch { d, id -> SketchEdits.addConstraint(d, id, choice.type, choice.refs).also { added = it.id }.document }
         added?.let(::pickConstraint)
+    }
+
+    /** Rounds or bevels the corner of two lines, with the first usual size that fits. */
+    fun addCorner(lines: Pair<String, String>, bevel: Boolean) {
+        var added: String? = null
+        changeSketch { d, id ->
+            fun attempt(size: Double) = SketchEdits.addCorner(d, id, lines.first, lines.second, if (bevel) Chamfer(size) else Fillet(size, Edits.ROUND_STEPS))
+            val fits = CORNER_SIZES.firstNotNullOfOrNull { size ->
+                try {
+                    attempt(size)
+                } catch (e: CornerRefused) {
+                    if (e.reason != "size") throw e
+                    null
+                }
+            }
+            (fits ?: attempt(CORNER_SIZES.last())).also { added = it.id }.document
+        }
+        added?.let {
+            pick(null)
+            pick(it)
+        }
     }
 
     fun setDriving(constraint: String, on: Boolean) = changeSketch { d, id -> SketchEdits.setDriving(d, id, constraint, on) }
@@ -760,6 +858,8 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val SAMPLES = "samples"
         private const val MAX_FILE = 16 shl 20
+        private val RIM_SIZES = listOf(1.0, 0.5, 0.2, 0.1)
+        private val CORNER_SIZES = listOf(5.0, 2.0, 1.0, 0.5, 0.2, 0.1)
         private const val AUTOSAVE_DELAY = 250L
 
         /** One autosave at a time, in order, shared with a model that is just being replaced. */

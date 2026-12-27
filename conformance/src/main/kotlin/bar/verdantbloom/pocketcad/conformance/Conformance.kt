@@ -1,8 +1,12 @@
 package bar.verdantbloom.pocketcad.conformance
 
+import bar.verdantbloom.pocketcad.core.BooleanOp
 import bar.verdantbloom.pocketcad.core.CadException
 import bar.verdantbloom.pocketcad.core.DocumentReader
 import bar.verdantbloom.pocketcad.core.Evaluator
+import bar.verdantbloom.pocketcad.core.Kernel
+import bar.verdantbloom.pocketcad.core.KernelException
+import bar.verdantbloom.pocketcad.core.KernelSolid
 import bar.verdantbloom.pocketcad.core.Mesh
 import bar.verdantbloom.pocketcad.core.Vec3
 import java.io.File
@@ -50,6 +54,48 @@ object Conformance {
         }
         if (wantedError != null) return "expected $wantedError but it was accepted"
         return compare(mesh, expected)
+    }
+
+    /**
+     * Gives the solid of a valid fixture to [kernel] by itself, which evaluating does not do for a round or bevel that is
+     * the result, and cuts it in two along x. The two parts must add up.
+     */
+    fun runKernel(fixture: Fixture, kernel: Kernel): Outcome = Outcome(
+        fixture.name,
+        try {
+            val mesh = Evaluator(kernel).use { it.evaluate(DocumentReader.read(fixture.document)).mesh }
+            kernel.fromMesh(mesh).use { solid -> kernel.fromMesh(leftHalf(mesh)).use { half -> split(mesh, kernel, solid, half) } }
+        } catch (e: CadException) {
+            "${e.code}: ${e.message}"
+        } catch (e: KernelException) {
+            "the kernel refused it: ${e.message}"
+        },
+    )
+
+    private fun split(mesh: Mesh, kernel: Kernel, solid: KernelSolid, half: KernelSolid): String? {
+        fun near(a: Double, b: Double) = abs(a - b) <= 1e-6 * mesh.volume
+        if (!near(solid.volume, mesh.volume)) return "the kernel has volume ${solid.volume}, the mesh ${mesh.volume}"
+        if (!solid.toMesh().isClosed()) return "the mesh from the kernel is not closed"
+        val parts = listOf(BooleanOp.SUBTRACT, BooleanOp.INTERSECT).map { op ->
+            kernel.combine(op, listOf(solid, half)).use { it.volume to it.toMesh().isClosed() }
+        }
+        if (parts.any { (volume, closed) -> !(volume > 0) || !closed }) return "a part of it is empty or not closed: $parts"
+        val sum = parts.sumOf { it.first }
+        return if (near(sum, mesh.volume)) null else "its two parts have volume $sum, not ${mesh.volume}"
+    }
+
+    private fun leftHalf(mesh: Mesh): Mesh {
+        val (lo, hi) = mesh.bounds.min to mesh.bounds.max
+        val middle = lo.x + (hi.x - lo.x) * 0.47
+        val p = DoubleArray(24) { i ->
+            val corner = i / 3
+            when (i % 3) {
+                0 -> if (corner and 1 == 0) lo.x - 1 else middle
+                1 -> if (corner and 2 == 0) lo.y - 1 else hi.y + 1
+                else -> if (corner and 4 == 0) lo.z - 1 else hi.z + 1
+            }
+        }
+        return Mesh(p, intArrayOf(0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5))
     }
 
     private fun compare(mesh: Mesh, expected: JsonObject): String? {
