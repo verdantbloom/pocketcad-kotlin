@@ -8,8 +8,8 @@ Track: FreeCAD-style parametric CAD for Android phones, in Kotlin. Free and open
 Companions: `RESEARCH.md` (sources, and what is unverified) and `SHARED.md` (requests to the shared
 document format). Seed: `../SPEC.md` (format v1). Date: 2026-12-26.
 
-Nothing in this document has been built or run. Version numbers were read from primary sources today;
-whether they work together on this machine is the first thing M0 has to prove (section 13).
+M0 has been built; section 13 records what it found and where it differs from the plan. Everything after M0
+is still a plan.
 
 ## 1. Goals and non-goals
 
@@ -549,8 +549,8 @@ and is added with `add_subdirectory`; nothing is downloaded during the CMake run
 ### Commands (for the build wave; none were run)
 
 ```
-export GRADLE_USER_HOME=/data/.gradle-pocketcad
-cd pocketcad/cad-kotlin
+export GRADLE_USER_HOME=...   # optional: a folder on a disk with room
+cd cad-kotlin
 gradle wrapper --gradle-version 9.8.1
 ./gradlew test
 ./gradlew :app:assembleDebug
@@ -560,6 +560,24 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 A fresh `GRADLE_USER_HOME` means the 9.8.1 distribution is downloaded once to `/data`; pointing
 it at the existing `~/.gradle` avoids that download but puts dependency caches on the full disk.
+
+### What the M0 build found
+
+- Manifold v4.0.0 builds unmodified with NDK r30 for arm64. The stripped library is about 0.4 MB, with LOAD
+  segments aligned to 0x4000.
+- AGP 9.5.3 requires Gradle 9.6.0 or newer (its release notes), so the 9.8.1 wrapper stands.
+- `compileSdk` is 37.2, not 37.0: the Compose BOM 2026.12.00 refuses to compile against less than 37.1.
+  `targetSdk` stays 37.
+- Gradle must run on a full JDK (17 or newer; built with 21).
+- Application id used until the owner decides: `bar.verdantbloom.pocketcad`.
+
+Differences from sections 3 and 5:
+
+- Meshes cross JNI as Java arrays in one call per mesh, not as direct buffers. Measure before changing it.
+- Native errors are thrown as `KernelException` by the JNI layer instead of being returned as status codes.
+- Face ids and tags are not produced yet; nothing uses them before M3.
+- Cancelling works between features only, not inside a Manifold operation.
+- The fixture runner is its own module, `conformance`, so host and device tests share it.
 
 ### Out of M0
 
