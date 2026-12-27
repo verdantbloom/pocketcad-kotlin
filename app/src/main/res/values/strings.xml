@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">pocketcad</string>
+    <string name="samples">Samples</string>
+    <string name="open">Open</string>
+    <string name="export_stl">Export STL</string>
+    <string name="fit">Fit</string>
+    <string name="licences">Licences</string>
+    <string name="close">Close</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="working">Working…</string>
+    <string name="exported">Saved %1$d triangles</string>
+    <string name="export_failed">The STL file could not be saved: %1$s</string>
+    <string name="open_failed">The file could not be read: %1$s</string>
+    <string name="too_large">The file could not be read: it is larger than 16 MB</string>
+    <string name="not_enough_memory">This document needs more memory than the app has</string>
+    <string name="stats">%1$s triangles · %2$s mm³\n%3$s × %4$s × %5$s mm</string>
+    <string name="view_description">3D view. Drag to orbit, use two fingers to pan and zoom, double tap to fit.</string>
+</resources>
