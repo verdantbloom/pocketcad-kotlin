@@ -18,6 +18,10 @@ private val FORMAT_WORDS = setOf(
 /** What goes along with the user's words: counts and the error on screen, nothing out of the document. */
 internal fun feedbackState(state: ModelState): JsonObject = buildJsonObject {
     put("triangles", state.mesh?.triangleCount ?: 0)
+    put("features", state.document.features.size)
     put("busy", state.busy)
-    if (state.error != null) put("error", withoutNames(state.errorToReport ?: state.error, FORMAT_WORDS))
+    put("editing", state.selected != null)
+    // A model's messages quote the names in it; what a file is called is not in errorToReport at all.
+    val error = state.error?.let { state.errorToReport ?: it } ?: state.failure?.message ?: state.refusal?.message
+    if (error != null) put("error", withoutNames(error, FORMAT_WORDS))
 }

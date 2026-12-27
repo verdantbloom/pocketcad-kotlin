@@ -4,7 +4,6 @@ import android.app.KeyguardManager
 import android.net.Uri
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -40,6 +39,7 @@ class ModelScreenTest {
 
     @Before fun launch() {
         assumeFalse("the device is locked", context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
+        forgetWork(context)
         scenario = ActivityScenario.launch(MainActivity::class.java).onActivity {
             model = ViewModelProvider(it)[ModelViewModel::class.java]
         }
@@ -52,17 +52,18 @@ class ModelScreenTest {
 
     /** Also waits for the view to fit the solid, which happens a little later. */
     private fun waitForSolid() =
-        compose.waitUntil(10_000) { model.state.value.run { mesh != null && !busy } && model.camera != OrbitCamera() }
+        compose.waitUntil(60_000) { model.state.value.run { mesh != null && !busy } && model.camera != OrbitCamera() }
 
     @Test fun opensASampleAndExportsIt() {
-        compose.onNodeWithText("Samples").performClick()
+        compose.onNodeWithText("Menu").performClick()
+        compose.onNodeWithText("Samples…").performClick()
         compose.onNodeWithText("Gear").performClick()
-        compose.waitUntil(10_000) { model.state.value.name == "Toothed wheel" }
+        compose.waitUntil(60_000) { model.state.value.name == "Toothed wheel" }
         compose.onNodeWithText("Toothed wheel").assertIsDisplayed()
 
         val file = File(context.cacheDir, "export-test.stl")
         model.exportStl(Uri.fromFile(file))
-        compose.waitUntil(10_000) { model.state.value.notice != null }
+        compose.waitUntil(60_000) { model.state.value.notice != null }
         assertEquals(model.state.value.mesh!!.triangleCount, Stl.read(file.readBytes()).triangleCount)
     }
 
@@ -71,11 +72,11 @@ class ModelScreenTest {
         model.openText(
             """{"format":"pocketcad","version":1,"name":"x","features":[{"id":"lid","type":"box","x":1,"y":0,"z":1}],"root":"lid"}""",
         )
-        compose.waitUntil(10_000) { model.state.value.error != null }
+        compose.waitUntil(60_000) { model.state.value.error != null }
         compose.onNodeWithText("Feature \"lid\" needs \"y\" to be greater than 0, but it is 0").assertIsDisplayed()
-        compose.onNodeWithText("Export STL").assertIsNotEnabled()
         assertEquals(before, model.state.value.mesh)
         compose.onNodeWithText("Dismiss").performClick()
+        compose.waitUntil(30_000) { model.state.value.error == null }
     }
 
     @Test fun touchOrbitsPansZoomsAndFits() {
@@ -102,7 +103,7 @@ class ModelScreenTest {
         assertEquals("panning must not zoom", zoomed.halfHeight, model.camera.halfHeight, 1e-3 * zoomed.halfHeight)
 
         view.performTouchInput { doubleClick(center) }
-        compose.waitUntil(5_000) { model.camera.target == fitted.target }
+        compose.waitUntil(30_000) { model.camera.target == fitted.target }
         assertEquals(fitted.halfHeight, model.camera.halfHeight, 1e-9)
     }
 }

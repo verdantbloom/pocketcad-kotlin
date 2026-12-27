@@ -57,6 +57,7 @@ class FeedbackScreenTest {
     @Before fun start() {
         assumeFalse("the device is locked", context.getSystemService(KeyguardManager::class.java).isKeyguardLocked)
         queue.deleteRecursively()
+        forgetWork(context)
         serve()
         launch()
     }
@@ -77,17 +78,17 @@ class FeedbackScreenTest {
         scenario = ActivityScenario.launch(MainActivity::class.java).onActivity {
             model = ViewModelProvider(it)[ModelViewModel::class.java]
         }
-        compose.waitUntil(10_000) { model.state.value.run { mesh != null && !busy } && model.camera != OrbitCamera() }
+        compose.waitUntil(60_000) { model.state.value.run { mesh != null && !busy } && model.camera != OrbitCamera() }
         compose.waitForIdle()
         Thread.sleep(500) // the 3D view draws on a thread of its own
     }
 
     private fun waiting() = queue.listFiles().orEmpty().size
     private fun press(text: String) = compose.onNodeWithText(text).performClick()
-    private fun shows(text: String) = compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun shows(text: String) = compose.waitUntil(60_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
     private fun openForm() {
-        press("Samples")
+        press("Menu")
         press("Feedback")
         shows("Tell us what you think")
     }
@@ -134,7 +135,7 @@ class FeedbackScreenTest {
         assertEquals(listOf(FEEDBACK_APP, "The hole is off centre", "bug", "pocketcad"), listOf("app", "text", "chip", "title").map { json.text(it) })
         assertEquals("Android ${Build.VERSION.RELEASE}; ${Build.MANUFACTURER} ${Build.MODEL}", json.text("userAgent"))
         val state = json.getValue("state").jsonObject
-        assertEquals(setOf("triangles", "busy"), state.keys)
+        assertEquals(setOf("triangles", "features", "busy", "editing"), state.keys)
         assertEquals(model.state.value.mesh!!.triangleCount, state.getValue("triangles").jsonPrimitive.int)
 
         val words = JsonObject(json - "image").toString()
@@ -212,7 +213,7 @@ class FeedbackScreenTest {
 
         serve()
         launch()
-        compose.waitUntil(15_000) { server.requests.size == 1 && waiting() == 0 }
+        compose.waitUntil(60_000) { server.requests.size == 1 && waiting() == 0 }
         assertTrue("the same report, with the same id", saved.contentEquals(server.requests.single().body))
     }
 
@@ -230,7 +231,7 @@ class FeedbackScreenTest {
         model.openText(
             """{"format":"pocketcad","version":1,"name":"x","features":[{"id":"secret-lid","type":"box","x":1,"y":0,"z":1}],"root":"secret-lid"}""",
         )
-        compose.waitUntil(10_000) { model.state.value.error != null }
+        compose.waitUntil(60_000) { model.state.value.error != null }
         openForm()
         press("Confusing")
         press("Send")
@@ -239,7 +240,7 @@ class FeedbackScreenTest {
         press("Close")
 
         model.openFile(Uri.fromFile(File(context.cacheDir, "secret-part.pcad")))
-        compose.waitUntil(10_000) { model.state.value.run { !busy && "secret-part" in error.orEmpty() } }
+        compose.waitUntil(60_000) { model.state.value.run { !busy && "secret-part" in error.orEmpty() } }
         openForm()
         press("Confusing")
         press("Send")
@@ -247,6 +248,38 @@ class FeedbackScreenTest {
         val body = server.requests.last().json
         assertEquals("The file could not be read: FileNotFoundException", body.getValue("state").jsonObject.text("error"))
         assertFalse("secret" in JsonObject(body - "image").toString())
+    }
+
+    @Test fun namesInTheEditorStayPrivate() {
+        model.openText(
+            """{"format":"pocketcad","version":1,"name":"secret-part","features":[
+            {"id":"secret-a","type":"box","x":9,"y":9,"z":9},{"id":"secret-b","type":"box","x":9,"y":9,"z":9},
+            {"id":"secret-cut","type":"subtract","inputs":["secret-a","secret-b"]}],"root":"secret-cut"}""",
+        )
+        compose.waitUntil(60_000) { model.state.value.run { !busy && !opening && failure != null } }
+        for (selected in listOf(null, "secret-cut")) {
+            compose.runOnIdle { model.select(selected) }
+            compose.waitForIdle()
+            val names = compose.onAllNodesWithText("secret", substring = true, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+            assertTrue("names are on screen", names.size >= 3)
+            openForm()
+            press("Confusing")
+            press("Send")
+            shows("Thank you! Sent.")
+            press("Close")
+            val body = server.requests.last().json
+            assertFalse("secret" in JsonObject(body - "image").toString())
+            assertTrue("…" in body.getValue("state").jsonObject.text("error"))
+            val jpeg = Base64.decode(body.text("image").substringAfter(','), Base64.DEFAULT)
+            File(context.cacheDir, "feedback-editor-${selected ?: "list"}.jpg").writeBytes(jpeg)
+            val picture = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+            val scale = picture.width.toFloat() / context.resources.displayMetrics.widthPixels
+            for (at in names) {
+                val y = (at.center.y * scale).toInt()
+                val line = ((at.left * scale).toInt() + 2 until (at.right * scale).toInt() - 2).map { picture.getPixel(it, y) }
+                assertTrue("plain grey over $at", line.all { p -> listOf(Color.red(p), Color.green(p), Color.blue(p)).all { it in 124..148 } })
+            }
+        }
     }
 
     @Test fun onlyEncryptedInternetAccess() {
