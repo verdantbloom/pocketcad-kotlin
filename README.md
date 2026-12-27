@@ -2,21 +2,30 @@
 
 Parametric CAD (FreeCAD-style): Kotlin for Android. Part of [pocketcad](https://github.com/verdantbloom/pocketcad).
 
-Status: milestone M0. The app opens a pocketcad document or a bundled sample, computes the solid, shows it in 3D
-and exports a binary STL. Editing comes with M1.
+Status: milestone M1, except edge lines, standard views and selecting by tapping the solid. The app makes and edits
+pocketcad documents (format version 1), shows the solid in 3D while you type, and exports a binary STL. Sketches come
+with M2.
 
+- **Add** offers every feature of the format: box, cylinder, sphere, extrude, move / turn, union, subtract and
+  intersect. A new part starts with a box, because the format has no empty document.
+- Tap a feature to change its numbers, its outline or the solids it uses. ⋮ renames, moves or deletes it, or makes it
+  the result. A feature can only use earlier ones, and one that is in use cannot be deleted; the app says so.
+- Undo and Redo go back up to 200 steps. Typing one number is one step.
+- The work in progress is kept on the phone and comes back when the app was closed or ended. **Save** writes a
+  `.pcad` file; the app asks before unsaved changes are dropped. Anything in a file that this version does not know
+  stays in it.
 - One finger orbits, two fingers pan and zoom, a double tap fits the part to the screen.
 - Files are opened and saved through the system file picker. The app has no storage permission. It uses the
   internet only for [feedback](#feedback) that you send yourself.
-- A broken file gives a message naming the feature; the last good part stays on screen, greyed out.
+- An error is shown at the feature that causes it; the last good part stays on screen, greyed out.
 
 ## Feedback
 
-**Samples > Feedback** opens a form. Nothing is sent before you tap Send. The message, and the picture if it
+**Menu > Feedback** opens a form. Nothing is sent before you tap Send. The message, and the picture if it
 stays ticked, become a public issue in this repository.
 
 - Sent: your words, the chosen button, the app and Android versions, the phone model, the screen size, a few counts
-  (such as triangles) and the error on screen, with names replaced by "…".
+  (triangles, features), whether a feature is being edited, and the error on screen, with names replaced by "…".
 - The picture shows only this app's window, with the model as you see it, taken before the form opens. Names and
   messages are painted over.
 - Not sent: the document itself, file names, or anything that identifies the device.
@@ -54,8 +63,8 @@ when this repository is checked out inside pocketcad. Otherwise set `POCKETCAD_F
 ./gradlew :app:connectedDebugAndroidTest  # on a connected phone or emulator
 ```
 
-Both run every shared fixture and those in `fixtures-local/`. The device tests also check drawing, the screen
-itself and the feedback form; the screen tests are skipped while the phone is locked. Gradle removes the app from the
+Both run every shared fixture and those in `fixtures-local/`. The device tests also check drawing, the editor
+and the feedback form; the screen tests are skipped while the phone is locked. Gradle removes the app from the
 phone after the device tests, so install it again afterwards.
 
 To evaluate a document or read back an exported STL without a phone:
@@ -77,7 +86,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | Folder | Contents |
 |---|---|
-| `core` | Document model, validation, tessellation, evaluation, STL, camera maths. Plain Kotlin, no Android |
+| `core` | Document model, editing, undo, validation, tessellation, evaluation, STL, camera maths. Plain Kotlin, no Android |
 | `native` | The JNI layer and the script that fetches Manifold |
 | `kernel-jni` | The Kotlin side of the kernel, and its build for this machine |
 | `kernel-android` | The same native code built for phones |

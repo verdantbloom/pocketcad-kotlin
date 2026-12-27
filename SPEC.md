@@ -8,8 +8,8 @@ Track: FreeCAD-style parametric CAD for Android phones, in Kotlin. Free and open
 Companions: `RESEARCH.md` (sources, and what is unverified) and `SHARED.md` (requests to the shared
 document format). Seed: `../SPEC.md` (format v1). Date: 2026-12-26.
 
-M0 has been built; section 13 records what it found and where it differs from the plan. Everything after M0
-is still a plan.
+M0 has been built, and M1 except for the parts listed in section 13. That section records what was found and where
+the app differs from the plan. Everything after M1 is still a plan.
 
 ## 1. Goals and non-goals
 
@@ -587,6 +587,24 @@ Differences from sections 3 and 5:
 - Face ids and tags are not produced yet; nothing uses them before M3.
 - Cancelling works between features only, not inside a Manifold operation.
 - The fixture runner is its own module, `conformance`, so host and device tests share it.
+
+### What the M1 build found
+
+Not built yet from the M1 row: edge lines, standard views, selecting by tapping the solid, 4x MSAA, a manual
+checklist, and Licensee.
+
+- Suppressing is left out: format version 1 has no field for it, and one of our own would make other apps show a
+  different solid. "Show as the result" sets `root` to an earlier feature, which covers looking at a part half built.
+- Version 1 has no empty document, so a new part starts with a box and the last feature cannot be deleted.
+- Edits work on the document's JSON and go through the same reader as a file. So unknown fields stay, numbers that
+  were not edited keep the way they were written, and there is one set of rules.
+- A change that would make the document invalid is refused with the reason. A number is refused while it is typed, and
+  the model keeps its last one. Only computing the solid can fail afterwards, as when everything is cut away; the
+  message then sits at the feature where the solid was lost.
+- Choosing a later feature as an input moves it, and what it is built from, up the list.
+- The panel has a fixed place below the 3D view, or beside it from 600 dp of width, instead of a sliding sheet that can
+  cover the solid. Numbers use the system's number keyboard, with buttons for one step less or more.
+- The random editing tests use the standard library's random numbers with a fixed seed; Kotest was not needed.
 
 ### Out of M0
 
