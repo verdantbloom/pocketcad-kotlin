@@ -51,6 +51,7 @@ import bar.verdantbloom.pocketcad.core.Pad
 import bar.verdantbloom.pocketcad.core.Sketch
 import bar.verdantbloom.pocketcad.core.Sphere
 import bar.verdantbloom.pocketcad.core.Transform
+import bar.verdantbloom.pocketcad.core.isSolid
 import bar.verdantbloom.pocketcad.core.numbers
 import bar.verdantbloom.pocketcad.core.type
 import bar.verdantbloom.pocketcad.core.Box as BoxFeature
@@ -58,6 +59,7 @@ import bar.verdantbloom.pocketcad.core.Box as BoxFeature
 /** The list of features or the numbers of one of them, above a row of buttons that is always there. A [tall] one takes all the height. */
 @Composable
 fun EditorPanel(model: ModelViewModel, state: ModelState, modifier: Modifier, tall: Boolean, onFit: () -> Unit, onFeedback: () -> Unit) {
+    if (state.sketching != null) return SketchPanel(model, state, state.sketching, modifier, tall, onFit, onFeedback)
     val selected = state.selected?.let(state.document::feature)
     var open by rememberSaveable { mutableStateOf(true) }
     BackHandler(enabled = selected != null) { model.select(null) }
@@ -103,6 +105,7 @@ private val FeatureType.about
         FeatureType.UNION -> R.string.about_union
         FeatureType.SUBTRACT -> R.string.about_subtract
         FeatureType.INTERSECT -> R.string.about_intersect
+        FeatureType.SKETCH -> R.string.about_sketch
         FeatureType.PAD -> R.string.about_pad
         else -> null
     }
@@ -110,10 +113,13 @@ private val FeatureType.about
 @Composable
 private fun AddMenu(model: ModelViewModel, state: ModelState) {
     var expanded by remember { mutableStateOf(false) }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    if (asking) NewSketchDialog(model, state) { asking = false }
     Box {
         TextButton({ expanded = true }, enabled = !state.opening) { Text(stringResource(R.string.add)) }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            for (type in FeatureType.entries) {
+            // Sketches come first, because most parts begin with one.
+            for (type in FeatureType.entries.sortedByDescending { it == FeatureType.SKETCH }) {
                 DropdownMenuItem(
                     text = {
                         Column {
@@ -121,9 +127,10 @@ private fun AddMenu(model: ModelViewModel, state: ModelState) {
                             type.about?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
                         }
                     },
+                    enabled = type != FeatureType.PAD || state.document.features.any { it is Sketch },
                     onClick = {
                         expanded = false
-                        model.add(type)
+                        if (type == FeatureType.SKETCH) asking = true else model.add(type)
                     },
                 )
             }
@@ -221,7 +228,7 @@ private fun FeatureMenu(model: ModelViewModel, state: ModelState, f: Feature) {
             // Moves and deletions that are not possible stay available, because the answer says why.
             item(R.string.move_up) { model.move(f.id, up = true) }
             item(R.string.move_down) { model.move(f.id, up = false) }
-            item(R.string.make_result, enabled = f.id != state.document.root) { model.setRoot(f.id) }
+            item(R.string.make_result, enabled = f.id != state.document.root && f.isSolid) { model.setRoot(f.id) }
             item(R.string.delete) { model.delete(f.id) }
         }
     }
@@ -252,6 +259,7 @@ private fun FeatureEditor(model: ModelViewModel, state: ModelState, f: Feature) 
     // The problem has its own place above the fields, so that it does not move the one being typed in.
     if (problem != null) ProblemText(problem, Modifier.padding(16.dp, 0.dp, 16.dp, 4.dp))
     LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (f is Sketch) item(key = "sketch") { SketchFeature(model, state, f) }
         inputs(model, state, f)
         for ((i, n) in numbers.withIndex()) {
             item(key = "${n.key}") { NumberRow(model, f, n, last = i == numbers.lastIndex && f !is Extrude) }

@@ -10,25 +10,47 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import bar.verdantbloom.pocketcad.core.ArcEntity
 import bar.verdantbloom.pocketcad.core.CadException
+import bar.verdantbloom.pocketcad.core.CircleEntity
+import bar.verdantbloom.pocketcad.core.ConstraintChoice
+import bar.verdantbloom.pocketcad.core.ConstraintType
 import bar.verdantbloom.pocketcad.core.Document
 import bar.verdantbloom.pocketcad.core.DocumentReader
 import bar.verdantbloom.pocketcad.core.Editor
 import bar.verdantbloom.pocketcad.core.Edits
+import bar.verdantbloom.pocketcad.core.Entity
 import bar.verdantbloom.pocketcad.core.Evaluator
 import bar.verdantbloom.pocketcad.core.FeatureType
+import bar.verdantbloom.pocketcad.core.LineEntity
 import bar.verdantbloom.pocketcad.core.Mesh
 import bar.verdantbloom.pocketcad.core.NumberKey
+import bar.verdantbloom.pocketcad.core.OpenSketch
 import bar.verdantbloom.pocketcad.core.OrbitCamera
+import bar.verdantbloom.pocketcad.core.Plane
+import bar.verdantbloom.pocketcad.core.PointEntity
+import bar.verdantbloom.pocketcad.core.Pull
 import bar.verdantbloom.pocketcad.core.Session
+import bar.verdantbloom.pocketcad.core.Sketch
+import bar.verdantbloom.pocketcad.core.SketchConflict
+import bar.verdantbloom.pocketcad.core.SketchEdits
+import bar.verdantbloom.pocketcad.core.SketchIndex
+import bar.verdantbloom.pocketcad.core.SketchSolver
+import bar.verdantbloom.pocketcad.core.SketchView
+import bar.verdantbloom.pocketcad.core.Snap
+import bar.verdantbloom.pocketcad.core.Solution
+import bar.verdantbloom.pocketcad.core.Spot
 import bar.verdantbloom.pocketcad.core.Stl
 import bar.verdantbloom.pocketcad.core.Vec2
+import bar.verdantbloom.pocketcad.core.unknownConstraints
 import bar.verdantbloom.pocketcad.kernel.ManifoldKernel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.IdentityHashMap
 import java.util.concurrent.Executors
+import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -78,6 +100,8 @@ data class ModelState(
     /** Goes up when the view should fit the solid. */
     val generation: Int = 0,
     val pending: Pending? = null,
+    /** Set while a sketch is open for drawing. */
+    val sketching: Sketching? = null,
 ) {
     val name get() = document.name
 
@@ -100,6 +124,9 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The coordinates being typed for the open extrusion, x and y in turn. They only count once they make an outline. */
     var outline by mutableStateOf<List<String>?>(null)
+
+    /** What the drawing shows; null until it has been fitted. Kept here so that turning the phone does not reset it. */
+    var sketchView by mutableStateOf<SketchView?>(null)
 
     /** File names of the bundled samples and the names to show for them. */
     val samples: List<Pair<String, String>> = app.assets.list(SAMPLES).orEmpty().sorted().map { file ->
@@ -137,7 +164,7 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (session != null) {
-                show(session.document, session.file?.let(Uri::parse), session.changed)
+                show(session.document, session.file?.let(Uri::parse), session.changed, session.sketch)
             } else {
                 try {
                     val sample = samples.first().first
@@ -157,7 +184,7 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     // Editing
 
     fun select(id: String?) {
-        editor.endGroup()
+        endTyping()
         outline = null
         _state.update { it.copy(selected = id?.takeIf { _ -> it.document.feature(id) != null }, refusal = null) }
     }
@@ -186,17 +213,27 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     fun setName(name: String) = change { Edits.setName(it, name) to _state.value.selected }
 
     /** Typing has stopped, so the next change can be undone on its own. */
-    fun endTyping() = editor.endGroup()
+    fun endTyping() {
+        editor.endGroup()
+        typedOver = null
+    }
 
-    fun undo() = travel { undo() }
+    /** While a curve is being drawn, this first takes back the place that was chosen last. */
+    fun undo() {
+        val s = _state.value.sketching
+        if (s != null && s.placed.isNotEmpty() && !s.chained) place(s.placed.dropLast(1), chained = false) else travel { undo() }
+    }
 
     fun redo() = travel { redo() }
 
     private fun travel(step: Editor.() -> Unit) {
         if (_state.value.opening) return
         val root = editor.document.root
+        endTyping()
+        drag = null
         editor.step()
         outline = null
+        updateSketching { it.copy(placed = placedAt[editor.document].orEmpty(), chained = false) }
         if (editor.document.root != root) fitWanted = true
         refresh(_state.value.selected)
     }
@@ -208,12 +245,17 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
         try {
             editor.change(group) { d -> edit(d).also { selected = it.second }.first }
         } catch (e: CadException) {
-            _state.update { it.copy(refusal = Problem(e.featureId, e.message.orEmpty())) }
+            refuse(e)
             return
         }
         if (fit) fitWanted = true
         if (selected != _state.value.selected) outline = null
         refresh(selected)
+    }
+
+    private fun refuse(e: CadException) = _state.update {
+        val sketching = it.sketching?.copy(conflict = (e as? SketchConflict)?.conflicting.orEmpty(), preview = null)
+        it.copy(refusal = Problem(e.featureId, e.message.orEmpty()), sketching = sketching)
     }
 
     /** Publishes the editor's document after any change. */
@@ -224,16 +266,263 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 document = document, selected = selected?.takeIf { id -> document.feature(id) != null },
                 canUndo = editor.canUndo, canRedo = editor.canRedo, changed = document != saved, refusal = null,
+                sketching = it.sketching?.follow(document),
             )
         }
+        measure()
         if (document === before) return
         rebuild()
+        autosaveSoon()
+    }
+
+    private fun autosaveSoon() {
         autosaving?.cancel()
         autosaving = viewModelScope.launch {
             delay(AUTOSAVE_DELAY)
             autosave()
         }
     }
+
+    // Sketching
+
+    /** The places chosen for the next curve before each change, so that undo can go back to them. */
+    private val placedAt = IdentityHashMap<Document, List<Spot>>()
+
+    /** The document before the number that is being typed, so that "50" is not solved by way of "5". */
+    private var typedOver: Document? = null
+
+    private class Drag(val base: Document, val entity: Entity, val wish: (dx: Double, dy: Double) -> List<Pull>) {
+        var sketch: Sketch? = null
+        var target: Vec2? = null
+        var job: Job? = null
+    }
+
+    private var drag: Drag? = null
+    private var measuring: Job? = null
+
+    private inline fun updateSketching(crossinline change: (Sketching) -> Sketching) = _state.update { it.copy(sketching = it.sketching?.let(change)) }
+
+    fun newSketch(plane: Plane, offset: Double) {
+        val before = editor.document
+        change { d -> Edits.create(d, plane, offset).let { it.document to it.id } }
+        if (editor.document !== before) _state.value.selected?.let { openSketch(it, Tool.LINE) }
+    }
+
+    fun openSketch(id: String, tool: Tool = Tool.SELECT) {
+        if (editor.document.feature(id) !is Sketch) return
+        select(id)
+        placedAt.clear()
+        sketchView = null
+        _state.update { it.copy(sketching = Sketching(id, tool)) }
+        measure()
+        autosaveSoon()
+    }
+
+    /** Leaves the drawing. Everything in it is in the document already. */
+    fun closeSketch() {
+        endTyping()
+        drag = null
+        placedAt.clear()
+        _state.update { it.copy(sketching = null, refusal = null) }
+        autosaveSoon()
+    }
+
+    fun setTool(tool: Tool) {
+        endTyping()
+        _state.update { it.copy(refusal = null, sketching = it.sketching?.copy(tool = tool, placed = emptyList(), picked = emptyList(), conflict = emptySet())) }
+        autosaveSoon()
+    }
+
+    fun setConstruction(on: Boolean) {
+        updateSketching { it.copy(construction = on) }
+        autosaveSoon()
+    }
+
+    private fun place(spots: List<Spot>, chained: Boolean) {
+        _state.update { it.copy(refusal = null, sketching = it.sketching?.copy(placed = spots, chained = chained, conflict = emptySet())) }
+        autosaveSoon()
+    }
+
+    /** Ends a chain of lines, or gives up the curve that was begun. */
+    fun endCurve() = place(emptyList(), chained = false)
+
+    /** Selects one more thing in the drawing, or takes it out of the selection. Null clears it. */
+    fun pick(id: String?) {
+        endTyping()
+        _state.update {
+            val s = it.sketching ?: return
+            val picked = if (id == null) emptyList() else if (id in s.picked) s.picked - id else s.pickedEntities(it.document) + id
+            it.copy(refusal = null, sketching = s.copy(picked = picked, conflict = emptySet()))
+        }
+    }
+
+    /** Selects a constraint, on its own. */
+    fun pickConstraint(id: String) {
+        endTyping()
+        _state.update { it.copy(refusal = null, sketching = it.sketching?.copy(tool = Tool.SELECT, placed = emptyList(), picked = listOf(id), conflict = emptySet())) }
+    }
+
+    /** The next place of the curve that is being drawn. */
+    fun place(snap: Snap) {
+        val s = _state.value.sketching ?: return
+        val spots = s.placed + snap.spot
+        if (spots.size < s.tool.places) return place(spots, chained = false)
+        val before = editor.document
+        var next: Spot? = null
+        change { d ->
+            when (s.tool) {
+                Tool.LINE -> SketchEdits.addLine(d, s.id, spots[0], spots[1], snap.level, s.construction).also {
+                    // A line onto a point that was there closes the shape, so the chain ends.
+                    if (snap.spot is Spot.At) next = Spot.On(it.id)
+                }
+                Tool.RECTANGLE -> SketchEdits.addRectangle(d, s.id, spots[0], spots[1], s.construction)
+                Tool.CIRCLE -> SketchEdits.addCircle(d, s.id, spots[0], spots[1], s.construction)
+                Tool.ARC -> SketchEdits.addArc(d, s.id, spots[0], spots[1], spots[2], s.construction)
+                Tool.POINT -> if (snap.spot is Spot.At) SketchEdits.addPoint(d, s.id, snap.spot as Spot.At) else return@change d to s.id
+                Tool.SELECT -> return@change d to s.id
+            }.document to s.id
+        }
+        if (editor.document === before) return
+        placedAt[before] = s.placed
+        place(listOfNotNull(next), chained = next != null)
+        placedAt[editor.document] = listOfNotNull(next)
+    }
+
+    private fun changeSketch(edit: (Document, String) -> Document) {
+        val id = _state.value.sketching?.id ?: return
+        endTyping()
+        change { edit(it, id) to id }
+    }
+
+    fun constrain(choice: ConstraintChoice) {
+        var added: String? = null
+        changeSketch { d, id -> SketchEdits.addConstraint(d, id, choice.type, choice.refs).also { added = it.id }.document }
+        added?.let(::pickConstraint)
+    }
+
+    fun setDriving(constraint: String, on: Boolean) = changeSketch { d, id -> SketchEdits.setDriving(d, id, constraint, on) }
+
+    fun setConstruction(entities: List<String>, on: Boolean) = changeSketch { d, id -> SketchEdits.setConstruction(d, id, entities, on) }
+
+    fun flipArc(arc: String) = changeSketch { d, id -> SketchEdits.flipArc(d, id, arc) }
+
+    fun deleteDrawn(ids: List<String>) = changeSketch { d, id -> SketchEdits.delete(d, id, ids) }
+
+    fun setDimension(constraint: String, v: Double) = typeInSketch(constraint) { d, id -> SketchEdits.setValue(d, id, constraint, v) }
+
+    fun setSegments(curve: String, n: Double) = typeInSketch("$curve n") { d, id -> SketchEdits.setSegments(d, id, curve, n.toInt()) }
+
+    fun setCircleRadius(circle: String, r: Double) = typeInSketch("$circle r") { d, id -> SketchEdits.setCircleRadius(d, id, circle, r) }
+
+    fun movePoint(point: String, to: Vec2) = typeInSketch("$point at") { d, id -> SketchEdits.movePoint(d, id, point, to) }
+
+    /** Every key press starts again from the drawing as it was before the typing. */
+    private fun typeInSketch(what: String, edit: (Document, String) -> Document) {
+        val id = _state.value.sketching?.id ?: return
+        val base = typedOver ?: editor.document
+        change(group = what) { edit(base, id) to id }
+        if (_state.value.refusal == null) {
+            typedOver = base
+        } else if (typedOver != null) {
+            // "5" was possible and "50" is not: go back to before the "5", and keep saying why.
+            val refused = _state.value
+            editor.revert(what)
+            typedOver = null
+            refresh(id)
+            _state.update { it.copy(refusal = refused.refusal, sketching = it.sketching?.copy(conflict = refused.sketching?.conflict.orEmpty())) }
+        }
+    }
+
+    /** Takes hold of a point, line or circle. False when it cannot be dragged. */
+    fun startDrag(entity: String): Boolean {
+        val s = _state.value.sketching ?: return false
+        val base = editor.document
+        val sketch = base.feature(s.id) as Sketch
+        val index = SketchIndex(sketch)
+        endTyping()
+        val e = index[entity] ?: return false
+        if (sketch.unknownConstraints.isNotEmpty()) return false
+        fun held(p: String) = sketch.constraints.any { it.driving && it.type == ConstraintType.FIX && it.refs[0] == p }
+        if (e is PointEntity && held(e.id)) {
+            _state.update { it.copy(refusal = Problem(s.id, text(R.string.point_is_fixed))) }
+            return false
+        }
+        val wish: (Double, Double) -> List<Pull> = when (e) {
+            is PointEntity -> { dx, dy -> listOf(Pull(e.id, 'x', e.x + dx), Pull(e.id, 'y', e.y + dy)) }
+            is LineEntity -> { dx, dy ->
+                e.points.filterNot(::held).flatMap { p -> index.point(p).let { listOf(Pull(p, 'x', it.x + dx), Pull(p, 'y', it.y + dy)) } }
+            }
+            // The finger is on the rim: dx, dy is where it is, seen from the centre.
+            is CircleEntity -> { dx, dy -> listOf(Pull(e.id, 'r', hypot(dx, dy).coerceAtLeast(0.01))) }
+            is ArcEntity -> return false
+        }
+        drag = Drag(base, e, wish)
+        _state.update { it.copy(refusal = null, sketching = s.copy(conflict = emptySet())) }
+        return true
+    }
+
+    /** Follows the finger. Only the newest place counts when solving is slower than moving. */
+    fun dragTo(dx: Double, dy: Double) {
+        val drag = drag ?: return
+        drag.target = Vec2(dx, dy)
+        if (drag.job?.isActive == true) return
+        val start = drag.base.feature(_state.value.sketching?.id ?: return) as Sketch
+        drag.job = viewModelScope.launch {
+            var done: Vec2? = null
+            while (drag.target != done && this@ModelViewModel.drag === drag) {
+                val target = drag.target!!
+                val solution = withContext(Dispatchers.Default) { SketchSolver.solve(drag.sketch ?: start, drag.wish(target.x, target.y)) }
+                done = target
+                if (solution !is Solution.Solved || this@ModelViewModel.drag !== drag) continue
+                drag.sketch = solution.sketch
+                updateSketching { it.copy(preview = solution.sketch) }
+            }
+        }
+    }
+
+    fun endDrag() {
+        val drag = drag ?: return
+        viewModelScope.launch {
+            drag.job?.join()
+            if (this@ModelViewModel.drag !== drag) return@launch
+            this@ModelViewModel.drag = null
+            val sketch = drag.sketch
+            if (sketch != null) change { SketchEdits.setCoordinates(it, sketch) to sketch.id }
+            updateSketching { it.copy(preview = null) }
+        }
+    }
+
+    fun cancelDrag() {
+        drag = null
+        updateSketching { it.copy(preview = null) }
+    }
+
+    /** Works out the degrees of freedom next to everything else, because a large sketch takes a while. */
+    private fun measure() {
+        val s = _state.value.sketching ?: return
+        val sketch = editor.document.feature(s.id) as Sketch
+        if (s.measured === sketch) return
+        measuring?.cancel()
+        measuring = viewModelScope.launch {
+            val freedom = withContext(Dispatchers.Default) { if (sketch.unknownConstraints.isEmpty()) SketchSolver.freedom(sketch) else null }
+            updateSketching { it.copy(freedom = freedom, measured = sketch) }
+        }
+    }
+
+    /** Raises or cuts. True when it was done; otherwise [ModelState.refusal] says why not. */
+    fun makeSolid(sketch: String, kind: Solid, h: Double, h2: Double): Boolean {
+        val before = editor.document
+        change(fit = true) { d ->
+            when (kind) {
+                Solid.PAD -> Edits.pad(d, sketch, h, h2, join = false)
+                Solid.JOIN -> Edits.pad(d, sketch, h, h2, join = true)
+                Solid.POCKET -> Edits.pocket(d, sketch, h, h2)
+            }.let { it.document to it.id }
+        }
+        return editor.document !== before
+    }
+
+    fun setPlane(id: String, plane: Plane) = change(fit = true) { Edits.setPlane(it, id, plane) to id }
 
     private fun rebuild() {
         rebuilding?.cancel()
@@ -315,7 +604,10 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Starts over with [document] and an empty history. */
-    private fun show(document: Document, uri: Uri?, changed: Boolean) {
+    private fun show(document: Document, uri: Uri?, changed: Boolean, sketch: OpenSketch? = null) {
+        endTyping()
+        drag = null
+        placedAt.clear()
         editor = Editor(document)
         file = uri
         saved = if (changed) null else document
@@ -326,6 +618,10 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
             ModelState(
                 document, changed = changed, hasFile = uri != null, opening = false, mesh = it.mesh, generation = it.generation,
             )
+        }
+        if (sketch != null && document.feature(sketch.id) is Sketch) {
+            openSketch(sketch.id, Tool.entries.find { it.name == sketch.tool } ?: Tool.SELECT)
+            updateSketching { it.copy(construction = sketch.construction, placed = sketch.placed).run { follow(document) ?: this } }
         }
         rebuild()
         autosave()
@@ -415,9 +711,13 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     fun autosave() {
         autosaving?.cancel()
         if (_state.value.opening) return
-        val session = Session(editor.document, file?.toString(), _state.value.changed)
+        val sketch = _state.value.sketching?.run { OpenSketch(id, tool.name, construction, placed) }
+        val session = Session(editor.document, file?.toString(), _state.value.changed, sketch)
         val last = autosaved
-        if (last != null && last.document === session.document && last.file == session.file && last.changed == session.changed) return
+        if (
+            last != null && last.document === session.document && last.file == session.file && last.changed == session.changed &&
+            last.sketch == session.sketch
+        ) return
         autosaved = session
         val store = autosaveFile(getApplication())
         // Not in this model's scope: the last write must finish even when the screen is closing.

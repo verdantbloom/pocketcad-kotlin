@@ -83,17 +83,19 @@ private fun ModelScreen(model: ModelViewModel = viewModel(), feedback: FeedbackV
     val panel = @Composable { modifier: Modifier, wide: Boolean ->
         EditorPanel(
             model, state, modifier, tall = wide,
-            onFit = { view?.fit() },
+            onFit = { if (state.sketching != null) model.sketchView = null else view?.fit() },
             onFeedback = { window?.let { feedback.open(it, feedbackState(state)) } },
         )
     }
     val scene = @Composable { modifier: Modifier, sides: WindowInsetsSides ->
         Box(modifier) {
             Model(model, state) { view = it }
-            Column(
-                Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)).padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) { Messages(model, state) }
+            val clear = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)).padding(8.dp)
+            if (state.sketching != null) {
+                SketchCanvas(model, state, state.sketching!!, clear)
+            } else {
+                Column(clear, verticalArrangement = Arrangement.spacedBy(8.dp)) { Messages(model, state) }
+            }
         }
     }
     Surface(Modifier.fillMaxSize()) {
@@ -146,7 +148,7 @@ private fun Model(model: ModelViewModel, state: ModelState, onView: (ModelView) 
             }
         },
         update = {
-            it.scene = it.scene.copy(mesh = state.mesh, dimmed = state.failure != null, dark = dark)
+            it.scene = it.scene.copy(mesh = state.mesh, dimmed = state.failure != null, dark = dark, sketching = sketchCamera(model, state, it.height))
             if (state.generation != model.fittedGeneration) {
                 model.fittedGeneration = state.generation
                 it.fit()

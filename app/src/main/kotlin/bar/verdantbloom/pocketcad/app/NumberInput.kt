@@ -50,7 +50,7 @@ import java.text.DecimalFormatSymbols
 
 val LABEL_WIDTH = 96.dp
 
-private fun parse(text: String) = NumberText.parse(text, decimalComma = DecimalFormatSymbols.getInstance().decimalSeparator == ',')
+internal fun parse(text: String) = NumberText.parse(text, decimalComma = DecimalFormatSymbols.getInstance().decimalSeparator == ',')
 
 private val NumberField.label
     get() = when (key.field) {
@@ -66,57 +66,89 @@ private val NumberField.label
         else -> listOf(R.string.turn_x, R.string.turn_y, R.string.turn_z)[key.index!!]
     }
 
+/** One number of a feature. */
+@Composable
+fun NumberRow(model: ModelViewModel, f: Feature, n: NumberField, last: Boolean) = ValueRow(
+    model, stringResource(n.label), n.value, n.quantity, last,
+    // The screen can be a frame behind the model, so typing is compared with the model itself.
+    current = { model.state.value.document.feature(f.id)?.numbers?.find { it.key == n.key }?.value ?: n.value },
+) { model.setNumber(f.id, n.key, it) }
+
+val Quantity.unit
+    @Composable get() = when (this) {
+        Quantity.LENGTH, Quantity.EXTENT, Quantity.POSITION -> stringResource(R.string.mm)
+        Quantity.ANGLE -> stringResource(R.string.degrees)
+        Quantity.COUNT -> ""
+    }
+
 /**
- * One number of a feature. Every key press that makes a usable number goes into the model at once; anything else
- * stays in the field with the reason below it, and the model keeps its last number.
+ * A number with its name and buttons for one step. Every key press that makes a usable number goes into the model at
+ * once; anything else stays in the field with the reason below it, and the model keeps its last number. With
+ * [mayDiffer] the model can answer with another number than the one typed, which then shows when the field is left.
  */
 @Composable
-fun NumberRow(model: ModelViewModel, f: Feature, n: NumberField, last: Boolean) {
-    // The screen can be a frame behind the model, so typing is compared with the model itself.
-    fun current() = model.state.value.document.feature(f.id)?.numbers?.find { it.key == n.key }?.value ?: n.value
-    val label = stringResource(n.label)
-    var text by rememberSaveable { mutableStateOf(NumberText.of(n.value)) }
-    LaunchedEffect(n.value) { if (parse(text) != current()) text = NumberText.of(current()) }
+fun ValueRow(
+    model: ModelViewModel,
+    label: String,
+    shown: Double,
+    quantity: Quantity,
+    last: Boolean,
+    current: () -> Double,
+    mayDiffer: Boolean = false,
+    problem: (Double) -> String? = quantity::problem,
+    onValue: (Double) -> Unit,
+) {
+    var text by rememberSaveable { mutableStateOf(NumberText.of(shown)) }
+    var typing by remember { mutableStateOf(false) }
+    LaunchedEffect(shown) { if (!(typing && mayDiffer) && parse(text) != current()) text = NumberText.of(current()) }
 
     fun set(value: Double) {
-        if (n.quantity.problem(value) == null) model.setNumber(f.id, n.key, value)
+        if (problem(value) == null) onValue(value)
     }
     fun step(by: Int) {
         val next = NumberText.add(current(), by)
-        text = NumberText.of(next)
         set(next)
+        text = NumberText.of(if (mayDiffer) current() else next)
     }
 
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.width(LABEL_WIDTH).clearAndSetSemantics { })
-            StepButton("−", stringResource(R.string.less, label)) { step(-n.quantity.step) }
+            StepButton("−", stringResource(R.string.less, label)) { step(-quantity.step) }
             NumberInput(
-                text, label, Modifier.weight(1f).padding(horizontal = 4.dp),
-                unit = when (n.quantity) {
-                    Quantity.LENGTH, Quantity.EXTENT, Quantity.POSITION -> stringResource(R.string.mm)
-                    Quantity.ANGLE -> stringResource(R.string.degrees)
-                    Quantity.COUNT -> ""
-                },
-                last = last,
+                text, label, Modifier.weight(1f).padding(horizontal = 4.dp), unit = quantity.unit, last = last,
                 onLeave = {
-                    if (parse(text) == current()) text = NumberText.of(current())
+                    typing = false
+                    if (mayDiffer || parse(text) == current()) text = NumberText.of(current())
                     model.endTyping()
                 },
             ) {
+                typing = true
                 text = it
                 parse(it)?.let(::set)
             }
-            StepButton("+", stringResource(R.string.more, label)) { step(n.quantity.step) }
+            StepButton("+", stringResource(R.string.more, label)) { step(quantity.step) }
         }
         val value = parse(text)
-        val still = NumberText.of(n.value)
+        val still = NumberText.of(shown)
         if (value == null) {
             ProblemText(stringResource(R.string.enter_a_number, label, still))
         } else {
-            n.quantity.problem(value)?.let { ProblemText(stringResource(R.string.bad_number, label, it, still)) }
+            problem(value)?.let { ProblemText(stringResource(R.string.bad_number, label, it, still)) }
         }
     }
+}
+
+/** A number that belongs to a dialog instead of the model. */
+@Composable
+fun PlainNumberRow(label: String, text: String, quantity: Quantity, last: Boolean, onText: (String) -> Unit) = Column {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(LABEL_WIDTH).clearAndSetSemantics { })
+        NumberInput(text, label, Modifier.weight(1f), quantity.unit, last, onLeave = {}, onText)
+    }
+    val value = parse(text)
+    val problem = if (value == null) stringResource(R.string.needs_a_number, label) else quantity.problem(value)?.let { "$label $it." }
+    if (problem != null) ProblemText(problem)
 }
 
 @Composable

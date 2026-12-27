@@ -23,6 +23,8 @@ data class Scene(
     /** Set while the shown solid does not match the latest document. */
     val dimmed: Boolean = false,
     val dark: Boolean = true,
+    /** Looks from here instead, without the ground grid, for as long as a sketch is drawn over the view. */
+    val sketching: OrbitCamera? = null,
 )
 
 /** Draws a flat-shaded solid, a ground grid at z = 0 and the X, Y and Z axes. */
@@ -64,7 +66,7 @@ class ModelRenderer : GLSurfaceView.Renderer {
         GLES30.glClearColor(back[0], back[1], back[2], 1f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
-        val camera = s.camera
+        val camera = s.sketching ?: s.camera
         val clip = camera.clipMatrix(origin, depth(camera, s.mesh?.bounds), width, height)
         solid?.let { b ->
             GLES30.glUseProgram(solidProgram)
@@ -72,7 +74,7 @@ class ModelRenderer : GLSurfaceView.Renderer {
             direction("uRight", camera.right)
             direction("uUp", camera.up)
             direction("uViewer", camera.toViewer)
-            val c = if (s.dimmed) DIMMED else BODY
+            val c = if (s.sketching != null) if (s.dark) BEHIND_DARK else BEHIND_LIGHT else if (s.dimmed) DIMMED else BODY
             GLES30.glUniform3f(at(solidProgram, "uColor"), c[0], c[1], c[2])
             // Faces sit slightly behind lines that lie on them.
             GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
@@ -80,7 +82,7 @@ class ModelRenderer : GLSurfaceView.Renderer {
             draw(b, GLES30.GL_TRIANGLES)
             GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         }
-        lines?.let { b ->
+        if (s.sketching == null) lines?.let { b ->
             GLES30.glUseProgram(lineProgram)
             GLES30.glUniformMatrix4fv(at(lineProgram, "uClip"), 1, false, clip, 0)
             GLES30.glLineWidth(2f)
@@ -209,6 +211,8 @@ class ModelRenderer : GLSurfaceView.Renderer {
         val LIGHT = floatArrayOf(0.93f, 0.94f, 0.95f)
         val BODY = floatArrayOf(0.95f, 0.66f, 0.25f)
         val DIMMED = floatArrayOf(0.45f, 0.45f, 0.47f)
+        val BEHIND_DARK = floatArrayOf(0.26f, 0.28f, 0.33f)
+        val BEHIND_LIGHT = floatArrayOf(0.86f, 0.87f, 0.90f)
         val GRID_MINOR = floatArrayOf(0.35f, 0.37f, 0.40f)
         val GRID_MAJOR = floatArrayOf(0.52f, 0.54f, 0.58f)
 
