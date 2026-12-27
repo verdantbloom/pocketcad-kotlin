@@ -68,8 +68,10 @@ val copyNotices = tasks.register<CopyAssets>("copyNotices") {
 }
 val copyFixtures = tasks.register<CopyAssets>("copyFixtures") {
     sources.put("fixtures/shared", sharedFixtures)
+    sources.put("fixtures/shared-v2", sharedFixtures.resolveSibling("cad-v2"))
+    sources.put("fixtures/solve", sharedFixtures.resolveSibling("cad-v2-solve"))
     sources.put("fixtures/local", rootProject.file("fixtures-local"))
-    inputFiles.from(sharedFixtures, rootProject.file("fixtures-local"))
+    inputFiles.from(sharedFixtures, sharedFixtures.resolveSibling("cad-v2"), sharedFixtures.resolveSibling("cad-v2-solve"), rootProject.file("fixtures-local"))
 }
 androidComponents {
     onVariants { variant ->

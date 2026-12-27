@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -25,6 +26,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import bar.verdantbloom.pocketcad.core.ConstraintChoice
+import bar.verdantbloom.pocketcad.core.ConstraintType
 import bar.verdantbloom.pocketcad.core.OrbitCamera
 import bar.verdantbloom.pocketcad.feedback.Outbox
 import bar.verdantbloom.pocketcad.feedback.Report
@@ -278,6 +281,53 @@ class FeedbackScreenTest {
                 val y = (at.center.y * scale).toInt()
                 val line = ((at.left * scale).toInt() + 2 until (at.right * scale).toInt() - 2).map { picture.getPixel(it, y) }
                 assertTrue("plain grey over $at", line.all { p -> listOf(Color.red(p), Color.green(p), Color.blue(p)).all { it in 124..148 } })
+            }
+        }
+    }
+
+    @Test fun namesInASketchStayPrivate() {
+        model.openText(
+            """{"format":"pocketcad","version":2,"name":"secret-part","requires":["sketch"],"features":[
+            {"id":"box1","type":"box","x":9,"y":9,"z":9},
+            {"id":"secret-sketch","type":"sketch","plane":"XY","entities":[
+            {"id":"secret-a","type":"point","x":0,"y":0},{"id":"secret-b","type":"point","x":20,"y":0},
+            {"id":"secret-l","type":"line","a":"secret-a","b":"secret-b"}],"constraints":[
+            {"id":"secret-h","type":"horizontal","refs":["secret-l"]},
+            {"id":"secret-h2","type":"horizontal","refs":["secret-a","secret-b"]},
+            {"id":"secret-d","type":"distance","refs":["secret-a","secret-b"],"value":20}]}],"root":"box1"}""",
+        )
+        compose.waitUntil(60_000) { model.state.value.run { !busy && !opening && document.name == "secret-part" } }
+        compose.runOnIdle { model.openSketch("secret-sketch") }
+        // The list with repeated constraints, a selection, and a refused change that names what is in the way.
+        val steps = listOf("list" to {}, "selection" to { model.pick("secret-l") }, "refusal" to {
+            model.constrain(ConstraintChoice(ConstraintType.VERTICAL, listOf("secret-l")))
+        })
+        for ((step, prepare) in steps) {
+            compose.runOnIdle(prepare)
+            compose.waitUntil(60_000) { model.state.value.sketching!!.freedom != null }
+            compose.waitForIdle()
+            val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val names = compose.onAllNodesWithText("secret", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+                .map { it.boundsInRoot }.filter { it.width > 8 && it.height > 8 && it.bottom <= screen.bottom }
+            assertTrue("names are on screen: $step", names.isNotEmpty())
+            openForm()
+            press("Confusing")
+            press("Send")
+            shows("Thank you! Sent.")
+            press("Close")
+            val body = server.requests.last().json
+            assertFalse(step, "secret" in JsonObject(body - "image").toString())
+            val state = body.getValue("state").jsonObject
+            assertEquals(3, state.getValue("entities").jsonPrimitive.int)
+            if (step == "refusal") assertTrue("error" in state)
+            val jpeg = Base64.decode(body.text("image").substringAfter(','), Base64.DEFAULT)
+            File(context.cacheDir, "feedback-sketch-$step.jpg").writeBytes(jpeg)
+            val picture = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+            val scale = picture.width.toFloat() / context.resources.displayMetrics.widthPixels
+            for (at in names) {
+                val y = (at.center.y * scale).toInt()
+                val line = ((at.left * scale).toInt() + 2 until (at.right * scale).toInt() - 2).map { picture.getPixel(it, y) }
+                assertTrue("$step: plain grey over $at", line.all { p -> listOf(Color.red(p), Color.green(p), Color.blue(p)).all { it in 124..148 } })
             }
         }
     }

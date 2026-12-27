@@ -269,6 +269,7 @@ private fun isDark(scheme: ColorScheme) = scheme.surface.run { red + green + blu
 @Composable
 fun freedomText(sketch: Sketch, freedom: Freedom?): String = when {
     sketch.constraints.any { it.type == null } -> stringResource(R.string.unknown_constraints)
+    sketch.entities.size <= 1 -> stringResource(R.string.nothing_drawn)
     freedom == null -> stringResource(R.string.checking)
     !freedom.isSolved -> stringResource(R.string.does_not_fit)
     freedom.dof == 0 -> stringResource(R.string.fully_constrained)

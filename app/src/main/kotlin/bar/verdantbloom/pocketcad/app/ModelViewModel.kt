@@ -149,6 +149,25 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     private var autosaving: Job? = null
     private var autosaved: Session? = null
 
+    // Set before the start below, because that can bring back an open sketch at once.
+
+    private class Placed(val spots: List<Spot>, val chained: Boolean)
+
+    /** The places chosen for the next curve at each step, so that undo can go back to them. */
+    private val placedAt = IdentityHashMap<Document, Placed>()
+
+    /** The document before the number that is being typed, so that "50" is not solved by way of "5". */
+    private var typedOver: Document? = null
+
+    private class Drag(val base: Document, val entity: Entity, val wish: (dx: Double, dy: Double) -> List<Pull>) {
+        var sketch: Sketch? = null
+        var target: Vec2? = null
+        var job: Job? = null
+    }
+
+    private var drag: Drag? = null
+    private var measuring: Job? = null
+
     init {
         viewModelScope.launch {
             val store = autosaveFile(app)
@@ -233,7 +252,7 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
         drag = null
         editor.step()
         outline = null
-        updateSketching { it.copy(placed = placedAt[editor.document].orEmpty(), chained = false) }
+        updateSketching { placedAt[editor.document].let { p -> it.copy(placed = p?.spots.orEmpty(), chained = p?.chained == true) } }
         if (editor.document.root != root) fitWanted = true
         refresh(_state.value.selected)
     }
@@ -284,21 +303,6 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Sketching
-
-    /** The places chosen for the next curve before each change, so that undo can go back to them. */
-    private val placedAt = IdentityHashMap<Document, List<Spot>>()
-
-    /** The document before the number that is being typed, so that "50" is not solved by way of "5". */
-    private var typedOver: Document? = null
-
-    private class Drag(val base: Document, val entity: Entity, val wish: (dx: Double, dy: Double) -> List<Pull>) {
-        var sketch: Sketch? = null
-        var target: Vec2? = null
-        var job: Job? = null
-    }
-
-    private var drag: Drag? = null
-    private var measuring: Job? = null
 
     private inline fun updateSketching(crossinline change: (Sketching) -> Sketching) = _state.update { it.copy(sketching = it.sketching?.let(change)) }
 
@@ -383,9 +387,9 @@ class ModelViewModel(app: Application) : AndroidViewModel(app) {
             }.document to s.id
         }
         if (editor.document === before) return
-        placedAt[before] = s.placed
+        placedAt[before] = Placed(s.placed, s.chained)
         place(listOfNotNull(next), chained = next != null)
-        placedAt[editor.document] = listOfNotNull(next)
+        placedAt[editor.document] = Placed(listOfNotNull(next), next != null)
     }
 
     private fun changeSketch(edit: (Document, String) -> Document) {

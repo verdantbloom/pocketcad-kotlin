@@ -123,7 +123,7 @@
     <string name="done">Done</string>
     <string name="clear_selection">Clear</string>
     <string name="fully_constrained">Fully constrained: nothing can move</string>
-    <string name="fully_constrained_short">Fully constrained</string>
+    <string name="nothing_drawn">Nothing drawn yet</string>
     <plurals name="degrees_of_freedom">
         <item quantity="one">%1$d degree of freedom left</item>
         <item quantity="other">%1$d degrees of freedom left</item>

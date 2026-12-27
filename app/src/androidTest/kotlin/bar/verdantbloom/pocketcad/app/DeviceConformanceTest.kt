@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import bar.verdantbloom.pocketcad.conformance.Conformance
 import bar.verdantbloom.pocketcad.conformance.Fixture
+import bar.verdantbloom.pocketcad.conformance.SolverConformance
 import bar.verdantbloom.pocketcad.core.DocumentReader
 import bar.verdantbloom.pocketcad.core.Evaluator
 import bar.verdantbloom.pocketcad.core.Stl
@@ -41,6 +42,19 @@ class DeviceConformanceTest {
     }
 
     @Test fun sharedFixtures() = runAll("shared")
+
+    @Test fun sharedVersion2Fixtures() = runAll("shared-v2")
+
+    @Test fun sharedSolverCases() {
+        val assets = instrumentation.context.assets
+        val cases = assets.list("fixtures/solve").orEmpty().filter { it.endsWith(".json") }.sorted()
+        assertTrue(cases.isNotEmpty())
+        val failed = cases.map { name ->
+            SolverConformance.run(name, assets.open("fixtures/solve/$name").use { it.readBytes().decodeToString() })
+        }.filter { it.problem != null }
+        Log.i("pocketcad", "solver cases: ${cases.size - failed.size} of ${cases.size} passed")
+        assertEquals("", failed.joinToString("\n") { "${it.name}: ${it.problem}" })
+    }
 
     @Test fun localFixtures() = runAll("local")
 
